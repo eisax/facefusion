@@ -1,15 +1,20 @@
+import os
 import secrets
 from datetime import datetime, timedelta
-from typing import Dict
-from typing import Optional
+from typing import Dict, Optional, Union
 
-from facefusion.types import Session, SessionId
+from facefusion.types import ApiSession, CliSession, ProcessId, SessionId, Token
 
-SESSIONS : Dict[SessionId, Session] = {}
+SESSIONS : Dict[SessionId, Union[ApiSession, CliSession]] = {}
 
 
-def create_session() -> Session:
-	session : Session =\
+def create_session(session_id : SessionId) -> None:
+	if session_id not in SESSIONS:
+		SESSIONS[session_id] = {}
+
+	session = SESSIONS[session_id]
+
+	session['api'] =\
 	{
 		'access_token': secrets.token_urlsafe(64),
 		'refresh_token': secrets.token_urlsafe(64),
@@ -17,30 +22,52 @@ def create_session() -> Session:
 		'expires_at': datetime.now() + timedelta(minutes = 10)
 	}
 
-	return session
+	if 'cli' not in session:
+		session['cli'] =\
+		{
+			'process_id': os.getpid(),
+			'created_at': datetime.now()
+		}
 
 
-def get_session(session_id : SessionId) -> Optional[Session]:
+def get_session(session_id : SessionId) -> Optional[Union[ApiSession, CliSession]]:
 	return SESSIONS.get(session_id)
 
 
-def find_session_id(access_token : str) -> Optional[SessionId]:
+def get_api_session(session_id : SessionId) -> Optional[ApiSession]:
+	session = SESSIONS.get(session_id)
+	return session.get('api') if session else None
+
+
+def get_cli_session(session_id : SessionId) -> Optional[CliSession]:
+	session = SESSIONS.get(session_id)
+	return session.get('cli') if session else None
+
+
+def find_api_session_id(access_token : Token) -> Optional[SessionId]:
 	for session_id, session in SESSIONS.items():
-		if session.get('access_token') == access_token:
+		api_data = session.get('api')
+		if api_data and api_data.get('access_token') == access_token:
 			return session_id
 	return None
 
 
-def set_session(session_id : SessionId, session : Session) -> None:
-	SESSIONS[session_id] = session
+def find_cli_session_id(process_id : ProcessId) -> Optional[SessionId]:
+	for session_id, session in SESSIONS.items():
+		cli_data = session.get('cli')
+		if cli_data and cli_data.get('process_id') == process_id:
+			return session_id
+	return None
 
 
-def validate_session(session_id : SessionId) -> bool:
-	session = get_session(session_id)
-	return session and datetime.now() <= session.get('expires_at')
+def validate_api_session(session_id : SessionId) -> bool:
+	api_data = get_api_session(session_id)
+
+	if api_data:
+		return datetime.now() <= api_data.get('expires_at')
+	return False
 
 
 def clear_session(session_id : SessionId) -> None:
 	if session_id in SESSIONS:
-		del SESSIONS[session_id]
-
+		SESSIONS[session_id] = {}

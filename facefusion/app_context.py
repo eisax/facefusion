@@ -13,4 +13,5 @@ def detect_app_context() -> AppContext:
 		if os.path.join('facefusion', 'apis') in frame.f_code.co_filename:
 			return 'api'
 		frame = frame.f_back
+
 	return 'cli'

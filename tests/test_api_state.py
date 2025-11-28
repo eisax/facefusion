@@ -34,11 +34,11 @@ def test_get_state(test_client : TestClient) -> None:
 
 	get_state_response = test_client.get('/state', headers =
 	{
-		'Authorization': 'Bearer ' + create_session_body.get('access_token')
+		'Authorization': 'Bearer ' + create_session_body.get_session_id('access_token')
 	})
 	get_state_body = get_state_response.json()
 
-	assert get_state_body.get('execution_providers') == [ 'cpu' ]
+	assert get_state_body.get_session_id('execution_providers') == ['cpu']
 	assert get_state_response.status_code == 200
 
 
@@ -61,11 +61,11 @@ def test_set_state(test_client : TestClient) -> None:
 		'execution_providers': [ 'cuda' ]
 	}, headers =
 	{
-		'Authorization': 'Bearer ' + create_session_body.get('access_token')
+		'Authorization': 'Bearer ' + create_session_body.get_session_id('access_token')
 	})
 	set_state_body = set_state_response.json()
 
-	assert set_state_body.get('execution_providers') == [ 'cuda' ]
+	assert set_state_body.get_session_id('execution_providers') == ['cuda']
 	assert set_state_response.status_code == 200
 
 	set_state_response = test_client.put('/state', json =
@@ -73,9 +73,9 @@ def test_set_state(test_client : TestClient) -> None:
 		'invalid': 'invalid'
 	}, headers =
 	{
-		'Authorization': 'Bearer ' + create_session_body.get('access_token')
+		'Authorization': 'Bearer ' + create_session_body.get_session_id('access_token')
 	})
 	set_state_body = set_state_response.json()
 
-	assert set_state_body.get('invalid') is None
+	assert set_state_body.get_session_id('invalid') is None
 	assert set_state_response.status_code == 200

@@ -1,45 +1,37 @@
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 
-from facefusion.session_manager import clear_session, create_session, get_session, set_session, validate_session
+from facefusion import session_manager
 
 
-def test_get_and_set_session() -> None:
-	session = create_session()
+def test_create_and_get_session() -> None:
 	session_id = secrets.token_urlsafe(16)
+	session_manager.create_session(session_id)
+	session = session_manager.get_session(session_id)
 
-	set_session(session_id, session)
-
-	assert get_session(session_id) == session
+	assert session is not None
+	assert 'api' in session
+	assert 'cli' in session
 
 
 def test_validate_session() -> None:
-	session = create_session()
 	session_id = secrets.token_urlsafe(16)
+	session_manager.create_session(session_id)
 
-	set_session(session_id, session)
+	assert session_manager.validate_api_session(session_id) is True
 
-	assert validate_session(session_id) is True
+	api_session = session_manager.get_api_session(session_id)
+	api_session['expires_at'] = datetime.now() - timedelta(hours = 1)
 
-	set_session(session_id,
-	{
-		'access_token': session.get('access_token'),
-		'refresh_token': session.get('refresh_token'),
-		'created_at': session.get('created_at'),
-		'expires_at': session.get('expires_at') - timedelta(hours = 1)
-	})
-
-	assert validate_session(session_id) is False
+	assert session_manager.validate_api_session(session_id) is False
 
 
 def test_clear_session() -> None:
-	session = create_session()
 	session_id = secrets.token_urlsafe(16)
+	session_manager.create_session(session_id)
 
-	set_session(session_id, session)
+	assert session_manager.validate_api_session(session_id) is True
 
-	assert validate_session(session_id) is True
+	session_manager.clear_session(session_id)
 
-	clear_session(session_id)
-
-	assert validate_session(session_id) is None
+	assert session_manager.get_session(session_id) == {}

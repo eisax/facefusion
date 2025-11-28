@@ -115,12 +115,18 @@ Content : TypeAlias = Dict[str, Any]
 
 Token : TypeAlias = str
 SessionId : TypeAlias = str
-Session = TypedDict('Session',
+ProcessId : TypeAlias = int
+ApiSession = TypedDict('ApiSession',
 {
 	'access_token' : Token,
 	'refresh_token' : Token,
 	'created_at' : datetime,
 	'expires_at' : datetime
+})
+CliSession = TypedDict('CliSession',
+{
+	'process_id' : ProcessId,
+	'created_at' : datetime
 })
 
 Command : TypeAlias = str

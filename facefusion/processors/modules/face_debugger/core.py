@@ -113,9 +113,9 @@ def draw_bounding_box(target_face : Face, temp_vision_frame : VisionFrame) -> Vi
 def draw_face_mask(target_face : Face, temp_vision_frame : VisionFrame) -> VisionFrame:
 	crop_masks = []
 	temp_vision_frame = numpy.ascontiguousarray(temp_vision_frame)
-	face_landmark_5 = target_face.landmark_set.get('5')
-	face_landmark_68 = target_face.landmark_set.get('68')
-	face_landmark_5_68 = target_face.landmark_set.get('5/68')
+	face_landmark_5 = target_face.landmark_set.get_session_id('5')
+	face_landmark_68 = target_face.landmark_set.get_session_id('68')
+	face_landmark_5_68 = target_face.landmark_set.get_session_id('5/68')
 	crop_vision_frame, affine_matrix = warp_face_by_face_landmark_5(temp_vision_frame, face_landmark_5_68, 'arcface_128', (512, 512))
 	inverse_matrix = cv2.invertAffineTransform(affine_matrix)
 	temp_size = temp_vision_frame.shape[:2][::-1]
@@ -153,7 +153,7 @@ def draw_face_mask(target_face : Face, temp_vision_frame : VisionFrame) -> Visio
 
 def draw_face_landmark_5(target_face : Face, temp_vision_frame : VisionFrame) -> VisionFrame:
 	temp_vision_frame = numpy.ascontiguousarray(temp_vision_frame)
-	face_landmark_5 = target_face.landmark_set.get('5')
+	face_landmark_5 = target_face.landmark_set.get_session_id('5')
 	point_color = 0, 0, 255
 
 	if numpy.any(face_landmark_5):
@@ -167,8 +167,8 @@ def draw_face_landmark_5(target_face : Face, temp_vision_frame : VisionFrame) ->
 
 def draw_face_landmark_5_68(target_face : Face, temp_vision_frame : VisionFrame) -> VisionFrame:
 	temp_vision_frame = numpy.ascontiguousarray(temp_vision_frame)
-	face_landmark_5 = target_face.landmark_set.get('5')
-	face_landmark_5_68 = target_face.landmark_set.get('5/68')
+	face_landmark_5 = target_face.landmark_set.get_session_id('5')
+	face_landmark_5_68 = target_face.landmark_set.get_session_id('5/68')
 	point_color = 0, 255, 0
 
 	if numpy.array_equal(face_landmark_5, face_landmark_5_68):
@@ -185,8 +185,8 @@ def draw_face_landmark_5_68(target_face : Face, temp_vision_frame : VisionFrame)
 
 def draw_face_landmark_68(target_face : Face, temp_vision_frame : VisionFrame) -> VisionFrame:
 	temp_vision_frame = numpy.ascontiguousarray(temp_vision_frame)
-	face_landmark_68 = target_face.landmark_set.get('68')
-	face_landmark_68_5 = target_face.landmark_set.get('68/5')
+	face_landmark_68 = target_face.landmark_set.get_session_id('68')
+	face_landmark_68_5 = target_face.landmark_set.get_session_id('68/5')
 	point_color = 0, 255, 0
 
 	if numpy.array_equal(face_landmark_68, face_landmark_68_5):
@@ -203,7 +203,7 @@ def draw_face_landmark_68(target_face : Face, temp_vision_frame : VisionFrame) -
 
 def draw_face_landmark_68_5(target_face : Face, temp_vision_frame : VisionFrame) -> VisionFrame:
 	temp_vision_frame = numpy.ascontiguousarray(temp_vision_frame)
-	face_landmark_68_5 = target_face.landmark_set.get('68/5')
+	face_landmark_68_5 = target_face.landmark_set.get_session_id('68/5')
 	point_color = 255, 255, 0
 
 	if numpy.any(face_landmark_68_5):

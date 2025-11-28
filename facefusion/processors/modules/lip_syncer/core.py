@@ -177,7 +177,7 @@ def sync_lip(target_face : Face, source_voice_frame : AudioFrame, temp_vision_fr
 	model_type = get_model_options().get('type')
 	model_size = get_model_options().get('size')
 	source_voice_frame = prepare_audio_frame(source_voice_frame)
-	crop_vision_frame, affine_matrix = warp_face_by_face_landmark_5(temp_vision_frame, target_face.landmark_set.get('5/68'), 'ffhq_512', (512, 512))
+	crop_vision_frame, affine_matrix = warp_face_by_face_landmark_5(temp_vision_frame, target_face.landmark_set.get_session_id('5/68'), 'ffhq_512', (512, 512))
 	crop_masks = []
 
 	if 'occlusion' in state_manager.get_item('face_mask_types'):
@@ -193,7 +193,7 @@ def sync_lip(target_face : Face, source_voice_frame : AudioFrame, temp_vision_fr
 		crop_vision_frame = normalize_crop_frame(crop_vision_frame)
 
 	if model_type == 'wav2lip':
-		face_landmark_68 = cv2.transform(target_face.landmark_set.get('68').reshape(1, -1, 2), affine_matrix).reshape(-1, 2)
+		face_landmark_68 = cv2.transform(target_face.landmark_set.get_session_id('68').reshape(1, -1, 2), affine_matrix).reshape(-1, 2)
 		area_mask = create_area_mask(crop_vision_frame, face_landmark_68, [ 'lower-face' ])
 		crop_masks.append(area_mask)
 		bounding_box = create_bounding_box(face_landmark_68)

@@ -8,7 +8,7 @@ from starlette.responses import JSONResponse
 from starlette.status import HTTP_200_OK, HTTP_201_CREATED, HTTP_401_UNAUTHORIZED, HTTP_426_UPGRADE_REQUIRED
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from facefusion import session_manager, translator
+from facefusion import session_id, session_manager, state_manager, translator
 from facefusion.types import Token
 
 
@@ -16,14 +16,15 @@ async def create_session(request : Request) -> JSONResponse:
 	body = await request.json()
 
 	if not body.get('api_key') or body.get('api_key') == os.getenv('FACEFUSION_API_KEY'):
-		session_id = secrets.token_urlsafe(16)
-		session = session_manager.create_session()
-		session_manager.set_session(session_id, session)
+		current_session_id = secrets.token_urlsafe(16)
+		session_manager.create_session(current_session_id)
+		state_manager.init_session_state(current_session_id, 'api')
+		api_session = session_manager.get_api_session(current_session_id)
 
 		return JSONResponse(
 		{
-			'access_token': session.get('access_token'),
-			'refresh_token': session.get('refresh_token')
+			'access_token': api_session.get('access_token'),
+			'refresh_token': api_session.get('refresh_token')
 		}, status_code = HTTP_201_CREATED)
 
 	return JSONResponse(
@@ -36,17 +37,17 @@ async def get_session(request : Request) -> JSONResponse:
 	access_token = extract_access_token(request.headers)
 
 	if access_token:
-		session_id = session_manager.find_session_id(access_token)
+		session_id = session_manager.find_api_session_id(access_token)
 
 		if session_id:
-			session = session_manager.get_session(session_id)
+			api_session = session_manager.get_api_session(session_id)
 
 			return JSONResponse(
 			{
-				'access_token': session.get('access_token'),
-				'refresh_token': session.get('refresh_token'),
-				'created_at': session.get('created_at').isoformat(),
-				'expires_at': session.get('expires_at').isoformat()
+				'access_token': api_session.get('access_token'),
+				'refresh_token': api_session.get('refresh_token'),
+				'created_at': api_session.get('created_at').isoformat(),
+				'expires_at': api_session.get('expires_at').isoformat()
 			}, status_code = HTTP_200_OK)
 
 	return JSONResponse(
@@ -58,15 +59,16 @@ async def get_session(request : Request) -> JSONResponse:
 async def refresh_session(request : Request) -> JSONResponse:
 	body = await request.json()
 
-	for session_id, session in session_manager.SESSIONS.items():
-		if session.get('refresh_token') == body.get('refresh_token'):
-			__session__ = session_manager.create_session()
-			session_manager.set_session(session_id, __session__)
+	for current_session_id, session in session_manager.SESSIONS.items():
+		api_session = session.get('api')
+		if api_session and api_session.get('refresh_token') == body.get('refresh_token'):
+			session_manager.create_session(current_session_id)
+			api_session = session_manager.get_api_session(current_session_id)
 
 			return JSONResponse(
 			{
-				'access_token': __session__.get('access_token'),
-				'refresh_token': __session__.get('refresh_token')
+				'access_token': api_session.get('access_token'),
+				'refresh_token': api_session.get('refresh_token')
 			}, status_code = HTTP_200_OK)
 
 	return JSONResponse(
@@ -79,9 +81,10 @@ async def destroy_session(request : Request) -> JSONResponse:
 	access_token = extract_access_token(request.headers)
 
 	if access_token:
-		session_id = session_manager.find_session_id(access_token)
+		session_id = session_manager.find_api_session_id(access_token)
 
 		if session_id:
+			state_manager.clear_context_state(session_id)
 			session_manager.clear_session(session_id)
 
 			return JSONResponse(
@@ -100,10 +103,11 @@ def create_session_guard(app : ASGIApp) -> ASGIApp:
 		access_token = extract_access_token(Headers(scope = scope))
 
 		if access_token:
-			session_id = session_manager.find_session_id(access_token)
+			found_session_id = session_manager.find_api_session_id(access_token)
 
-			if session_id:
-				if session_manager.validate_session(session_id):
+			if found_session_id:
+				if session_manager.validate_api_session(found_session_id):
+					session_id.set_session_id(found_session_id)
 					return await app(scope, receive, send)
 
 				response = JSONResponse(

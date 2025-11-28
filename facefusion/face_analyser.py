@@ -131,10 +131,10 @@ def scale_face(target_face : Face, target_vision_frame : VisionFrame, temp_visio
 	bounding_box = target_face.bounding_box * [ scale_x, scale_y, scale_x, scale_y ]
 	landmark_set =\
 	{
-		'5': target_face.landmark_set.get('5') * numpy.array([ scale_x, scale_y ]),
-		'5/68': target_face.landmark_set.get('5/68') * numpy.array([ scale_x, scale_y ]),
-		'68': target_face.landmark_set.get('68') * numpy.array([ scale_x, scale_y ]),
-		'68/5': target_face.landmark_set.get('68/5') * numpy.array([ scale_x, scale_y ])
+		'5': target_face.landmark_set.get_session_id('5') * numpy.array([scale_x, scale_y]),
+		'5/68': target_face.landmark_set.get_session_id('5/68') * numpy.array([scale_x, scale_y]),
+		'68': target_face.landmark_set.get_session_id('68') * numpy.array([scale_x, scale_y]),
+		'68/5': target_face.landmark_set.get_session_id('68/5') * numpy.array([scale_x, scale_y])
 	}
 
 	return target_face._replace(

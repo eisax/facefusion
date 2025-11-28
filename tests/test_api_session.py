@@ -7,7 +7,6 @@ from starlette.testclient import TestClient
 
 from facefusion import metadata, session_manager
 from facefusion.apis.core import create_api
-from facefusion.types import Session
 
 
 @pytest.fixture(scope = 'module')
@@ -79,15 +78,9 @@ def test_get_session(test_client : TestClient) -> None:
 
 	assert get_session_response.status_code == 200
 
-	session_id = session_manager.find_session_id(create_session_body.get('access_token'))
-	session : Session = session_manager.get_session(session_id)
-	session_manager.set_session(session_id,
-	{
-		'access_token': session.get('access_token'),
-		'refresh_token': session.get('refresh_token'),
-		'created_at': session.get('created_at'),
-		'expires_at': session.get('expires_at') - timedelta(hours = 1)
-	})
+	session_id = session_manager.find_api_session_id(create_session_body.get('access_token'))
+	api_session = session_manager.get_api_session(session_id)
+	api_session['expires_at'] = api_session.get('expires_at') - timedelta(hours = 1)
 
 	get_session_response = test_client.get('/session', headers =
 	{
@@ -150,6 +143,6 @@ def test_destroy_session(test_client : TestClient) -> None:
 		'Authorization': 'Bearer ' + create_session_body.get('access_token')
 	})
 
-	assert session_manager.find_session_id(create_session_body.get('access_token')) is None
+	assert session_manager.find_api_session_id(create_session_body.get('access_token')) is None
 
 	assert delete_session_response.status_code == 200
