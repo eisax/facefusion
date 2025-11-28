@@ -34,4 +34,4 @@ def test_clear_session() -> None:
 
 	session_manager.clear_session(session_id)
 
-	assert session_manager.get_session(session_id) == {}
+	assert session_manager.get_session(session_id) is None
