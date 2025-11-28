@@ -30,7 +30,6 @@ def collect_state(args : Args) -> Union[State, ProcessorState]:
 
 def init_item(key : Union[StateKey, ProcessorStateKey], value : Any) -> None:
 	session_id = app_context.get_session_id()
-	context = app_context.detect_app_context()
 
 	if session_id not in STATE_STORAGE:
 		STATE_STORAGE[session_id] = {}
