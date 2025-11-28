@@ -99,7 +99,7 @@ def get_bounding_box_area(face : Face) -> float:
 
 
 def get_face_detector_score(face : Face) -> Score:
-	return face.score_set.get_session_id('detector')
+	return face.score_set.get('detector')
 
 
 def filter_faces_by_gender(faces : List[Face], gender : Gender) -> List[Face]:

@@ -58,7 +58,10 @@ def init_session_state(found_session_id : SessionId, context : AppContext) -> No
 	if found_session_id not in STATE_STORAGE:
 		STATE_STORAGE[found_session_id] = {}
 	if context not in STATE_STORAGE[found_session_id]:
-		STATE_STORAGE[found_session_id][context] = {} # type: ignore[assignment]
+		if 'default' in STATE_STORAGE and context in STATE_STORAGE['default']:
+			STATE_STORAGE[found_session_id][context] = STATE_STORAGE['default'][context].copy() # type: ignore[assignment]
+		else:
+			STATE_STORAGE[found_session_id][context] = {} # type: ignore[assignment]
 
 
 def clear_context_state(found_session_id : SessionId) -> None:

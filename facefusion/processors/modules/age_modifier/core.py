@@ -132,7 +132,7 @@ def post_process() -> None:
 def modify_age(target_face : Face, temp_vision_frame : VisionFrame) -> VisionFrame:
 	model_templates = get_model_options().get('templates')
 	model_sizes = get_model_options().get('sizes')
-	face_landmark_5 = target_face.landmark_set.get_session_id('5/68').copy()
+	face_landmark_5 = target_face.landmark_set.get('5/68').copy()
 	crop_vision_frame, affine_matrix = warp_face_by_face_landmark_5(temp_vision_frame, face_landmark_5, model_templates.get('target'), model_sizes.get('target'))
 	extend_face_landmark_5 = scale_face_landmark_5(face_landmark_5, 0.875)
 	extend_vision_frame, extend_affine_matrix = warp_face_by_face_landmark_5(temp_vision_frame, extend_face_landmark_5, model_templates.get('target_with_background'), model_sizes.get('target_with_background'))
