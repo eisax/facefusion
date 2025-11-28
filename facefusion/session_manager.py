@@ -1,33 +1,36 @@
 import os
 import secrets
+import threading
 from datetime import datetime, timedelta
 from typing import Dict, Optional, Union
 
 from facefusion.types import ApiSession, CliSession, ProcessId, SessionId, Token
 
 SESSIONS : Dict[SessionId, Union[ApiSession, CliSession]] = {}
+SESSIONS_LOCK = threading.Lock()
 
 
 def create_session(session_id : SessionId) -> None:
-	if session_id not in SESSIONS:
-		SESSIONS[session_id] = {}
+	with SESSIONS_LOCK:
+		if session_id not in SESSIONS:
+			SESSIONS[session_id] = {}
 
-	session = SESSIONS[session_id]
+		session = SESSIONS[session_id]
 
-	session['api'] =\
-	{
-		'access_token': secrets.token_urlsafe(64),
-		'refresh_token': secrets.token_urlsafe(64),
-		'created_at': datetime.now(),
-		'expires_at': datetime.now() + timedelta(minutes = 10)
-	}
-
-	if 'cli' not in session:
-		session['cli'] =\
+		session['api'] =\
 		{
-			'process_id': os.getpid(),
-			'created_at': datetime.now()
+			'access_token': secrets.token_urlsafe(64),
+			'refresh_token': secrets.token_urlsafe(64),
+			'created_at': datetime.now(),
+			'expires_at': datetime.now() + timedelta(minutes = 10)
 		}
+
+		if 'cli' not in session:
+			session['cli'] =\
+			{
+				'process_id': os.getpid(),
+				'created_at': datetime.now()
+			}
 
 
 def get_session(session_id : SessionId) -> Optional[Union[ApiSession, CliSession]]:
@@ -69,5 +72,6 @@ def validate_api_session(session_id : SessionId) -> bool:
 
 
 def clear_session(session_id : SessionId) -> None:
-	if session_id in SESSIONS:
-		SESSIONS[session_id] = {}
+	with SESSIONS_LOCK:
+		if session_id in SESSIONS:
+			del SESSIONS[session_id]

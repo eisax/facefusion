@@ -8,7 +8,7 @@ from starlette.responses import JSONResponse
 from starlette.status import HTTP_200_OK, HTTP_201_CREATED, HTTP_401_UNAUTHORIZED, HTTP_426_UPGRADE_REQUIRED
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from facefusion import session_id, session_manager, state_manager, translator
+from facefusion import app_context, session_manager, state_manager, translator
 from facefusion.types import Token
 
 
@@ -107,7 +107,7 @@ def create_session_guard(app : ASGIApp) -> ASGIApp:
 
 			if found_session_id:
 				if session_manager.validate_api_session(found_session_id):
-					session_id.set_session_id(found_session_id)
+					app_context.set_context(found_session_id, 'api')
 					return await app(scope, receive, send)
 
 				response = JSONResponse(

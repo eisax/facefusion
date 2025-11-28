@@ -26,7 +26,9 @@ def cli() -> None:
 	if pre_check():
 		import secrets
 		session_id = secrets.token_urlsafe(16)
+		app_context.set_context(session_id, 'cli')
 		session_manager.create_session(session_id)
+		state_manager.init_session_state(session_id, 'cli')
 		signal.signal(signal.SIGINT, signal_exit)
 		program = create_program()
 
