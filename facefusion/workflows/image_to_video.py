@@ -1,18 +1,17 @@
-import contextvars
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 
 import numpy
 from tqdm import tqdm
 
-from facefusion import content_analyser, ffmpeg, logger, process_manager, state_manager, translator, video_manager
+from facefusion import app_context, content_analyser, ffmpeg, logger, process_manager, state_manager, translator, video_manager
 from facefusion.audio import create_empty_audio_frame, get_audio_frame, get_voice_frame
 from facefusion.common_helper import get_first
 from facefusion.filesystem import filter_audio_paths, is_video
 from facefusion.processors.core import get_processors_modules
 from facefusion.temp_helper import move_temp_file, resolve_temp_frame_paths
 from facefusion.time_helper import calculate_end_time
-from facefusion.types import ErrorCode
+from facefusion.types import AppContext, ErrorCode, SessionId
 from facefusion.vision import conditional_merge_vision_mask, detect_video_resolution, extract_vision_mask, pack_resolution, read_static_image, read_static_images, read_static_video_frame, restrict_trim_video_frame, restrict_video_fps, restrict_video_resolution, scale_resolution, write_image
 from facefusion.workflows.core import clear, is_process_stopping, setup
 
@@ -75,13 +74,14 @@ def process_video() -> ErrorCode:
 	if temp_frame_paths:
 		with tqdm(total = len(temp_frame_paths), desc = translator.get('processing'), unit = 'frame', ascii = ' =', disable = state_manager.get_item('log_level') in [ 'warn', 'error' ]) as progress:
 			progress.set_postfix(execution_providers = state_manager.get_item('execution_providers'))
-			ctx = contextvars.copy_context()
+			session_id = app_context.get_session_id()
+			app_mode = app_context.get_app_mode()
 
 			with ThreadPoolExecutor(max_workers = state_manager.get_item('execution_thread_count')) as executor:
 				futures = []
 
 				for frame_number, temp_frame_path in enumerate(temp_frame_paths):
-					future = executor.submit(ctx.run, process_temp_frame, temp_frame_path, frame_number)
+					future = executor.submit(process_temp_frame_with_context, session_id, app_mode, temp_frame_path, frame_number)
 					futures.append(future)
 
 				for future in as_completed(futures):
@@ -149,6 +149,11 @@ def restore_audio() -> ErrorCode:
 				logger.warn(translator.get('restoring_audio_skipped'), __name__)
 				move_temp_file(state_manager.get_temp_path(), state_manager.get_item('output_path'))
 	return 0
+
+
+def process_temp_frame_with_context(session_id : SessionId, app_mode : AppContext, temp_frame_path : str, frame_number : int) -> bool:
+	app_context.set_context(session_id, app_mode)
+	return process_temp_frame(temp_frame_path, frame_number)
 
 
 def process_temp_frame(temp_frame_path : str, frame_number : int) -> bool:
