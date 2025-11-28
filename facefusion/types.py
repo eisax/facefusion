@@ -128,6 +128,11 @@ CliSession = TypedDict('CliSession',
 	'process_id' : ProcessId,
 	'created_at' : datetime
 })
+Session = TypedDict('Session',
+{
+	'api' : ApiSession,
+	'cli' : CliSession
+}, total = False)
 
 Command : TypeAlias = str
 CommandSet : TypeAlias = Dict[str, List[Command]]

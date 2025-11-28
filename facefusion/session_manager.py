@@ -2,11 +2,11 @@ import os
 import secrets
 import threading
 from datetime import datetime, timedelta
-from typing import Dict, Optional, Union
+from typing import Dict, Optional
 
-from facefusion.types import ApiSession, CliSession, ProcessId, SessionId, Token
+from facefusion.types import ApiSession, CliSession, ProcessId, Session, SessionId, Token
 
-SESSIONS : Dict[SessionId, Union[ApiSession, CliSession]] = {}
+SESSIONS : Dict[SessionId, Session] = {}
 SESSIONS_LOCK = threading.Lock()
 
 
@@ -33,7 +33,7 @@ def create_session(session_id : SessionId) -> None:
 			}
 
 
-def get_session(session_id : SessionId) -> Optional[Union[ApiSession, CliSession]]:
+def get_session(session_id : SessionId) -> Optional[Session]:
 	return SESSIONS.get(session_id)
 
 
