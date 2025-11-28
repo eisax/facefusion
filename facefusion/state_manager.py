@@ -2,8 +2,8 @@ import os
 from typing import Any, Dict, Union
 
 from facefusion import app_context
-from facefusion.processors.types import ProcessorState, ProcessorStateKey, ProcessorStateSet
-from facefusion.types import AppContext, Args, SessionId, State, StateKey, StateSet
+from facefusion.processors.types import ProcessorState, ProcessorStateKey
+from facefusion.types import AppContext, Args, SessionId, State, StateKey
 
 STATE_STORAGE : Dict[SessionId, Dict[AppContext, Union[State, ProcessorState]]] = {}
 
@@ -34,8 +34,10 @@ def init_item(key : Union[StateKey, ProcessorStateKey], value : Any) -> None:
 
 	if session_id not in STATE_STORAGE:
 		STATE_STORAGE[session_id] = {}
-	if context not in STATE_STORAGE[session_id]:
-		STATE_STORAGE[session_id][context] = {} # type: ignore[assignment]
+	if 'api' not in STATE_STORAGE[session_id]:
+		STATE_STORAGE[session_id]['api'] = {} # type: ignore[assignment]
+	if 'cli' not in STATE_STORAGE[session_id]:
+		STATE_STORAGE[session_id]['cli'] = {} # type: ignore[assignment]
 
 	STATE_STORAGE[session_id]['api'][key] = value # type: ignore[literal-required]
 	STATE_STORAGE[session_id]['cli'][key] = value # type: ignore[literal-required]
