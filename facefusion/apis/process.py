@@ -1,0 +1,187 @@
+import asyncio
+import cv2
+import numpy
+from aiortc import RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
+from av import VideoFrame
+from functools import partial
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.websockets import WebSocket
+from typing import Any, Set, TypeAlias
+
+from facefusion import config, logger, state_manager
+from facefusion.streamer import process_stream_frame
+
+PeerConnectionSet : TypeAlias = Set[RTCPeerConnection]
+
+pcs : PeerConnectionSet = set()
+
+
+def init_default_state() -> None:
+	if state_manager.get_item('execution_providers') is None:
+		state_manager.set_item('execution_providers', config.get_str_list('execution', 'execution_providers', 'cuda'))
+	if state_manager.get_item('execution_thread_count') is None:
+		state_manager.set_item('execution_thread_count', config.get_int_value('execution', 'execution_thread_count', '32'))
+	if state_manager.get_item('execution_queue_count') is None:
+		state_manager.set_item('execution_queue_count', config.get_int_value('execution', 'execution_queue_count', '1'))
+	if state_manager.get_item('face_detector_model') is None:
+		state_manager.set_item('face_detector_model', config.get_str_value('face_detector', 'face_detector_model', 'yolo_face'))
+	if state_manager.get_item('face_detector_size') is None:
+		state_manager.set_item('face_detector_size', config.get_str_value('face_detector', 'face_detector_size', '640x640'))
+	if state_manager.get_item('face_detector_margin') is None:
+		state_manager.set_item('face_detector_margin', config.get_int_list('face_detector', 'face_detector_margin', '0 0 0 0'))
+	if state_manager.get_item('face_detector_angles') is None:
+		state_manager.set_item('face_detector_angles', config.get_int_list('face_detector', 'face_detector_angles', '0'))
+	if state_manager.get_item('face_detector_score') is None:
+		state_manager.set_item('face_detector_score', config.get_float_value('face_detector', 'face_detector_score', '0.5'))
+	if state_manager.get_item('face_landmarker_model') is None:
+		state_manager.set_item('face_landmarker_model', config.get_str_value('face_landmarker', 'face_landmarker_model', '2dfan4'))
+	if state_manager.get_item('face_landmarker_score') is None:
+		state_manager.set_item('face_landmarker_score', config.get_float_value('face_landmarker', 'face_landmarker_score', '0.5'))
+	if state_manager.get_item('face_selector_mode') is None:
+		state_manager.set_item('face_selector_mode', config.get_str_value('face_selector', 'face_selector_mode', 'many'))
+	if state_manager.get_item('face_selector_order') is None:
+		state_manager.set_item('face_selector_order', config.get_str_value('face_selector', 'face_selector_order', 'large-small'))
+	if state_manager.get_item('face_mask_types') is None:
+		state_manager.set_item('face_mask_types', config.get_str_list('face_masker', 'face_mask_types', 'box'))
+	if state_manager.get_item('face_mask_blur') is None:
+		state_manager.set_item('face_mask_blur', config.get_float_value('face_masker', 'face_mask_blur', '0.3'))
+	if state_manager.get_item('face_mask_padding') is None:
+		state_manager.set_item('face_mask_padding', config.get_int_list('face_masker', 'face_mask_padding', '0 0 0 0'))
+	if state_manager.get_item('face_swapper_model') is None:
+		state_manager.set_item('face_swapper_model', config.get_str_value('processors', 'face_swapper_model', 'hyperswap_1a_256'))
+	if state_manager.get_item('face_swapper_pixel_boost') is None:
+		state_manager.set_item('face_swapper_pixel_boost', config.get_str_value('processors', 'face_swapper_pixel_boost', '256x256'))
+	if state_manager.get_item('face_swapper_weight') is None:
+		state_manager.set_item('face_swapper_weight', config.get_float_value('processors', 'face_swapper_weight', '0.5'))
+	if state_manager.get_item('face_enhancer_model') is None:
+		state_manager.set_item('face_enhancer_model', config.get_str_value('processors', 'face_enhancer_model', 'gfpgan_1.4'))
+	if state_manager.get_item('face_enhancer_blend') is None:
+		state_manager.set_item('face_enhancer_blend', config.get_int_value('processors', 'face_enhancer_blend', '80'))
+	if state_manager.get_item('frame_enhancer_model') is None:
+		state_manager.set_item('frame_enhancer_model', config.get_str_value('processors', 'frame_enhancer_model', 'real_esrgan_x2'))
+	if state_manager.get_item('frame_enhancer_blend') is None:
+		state_manager.set_item('frame_enhancer_blend', config.get_int_value('processors', 'frame_enhancer_blend', '80'))
+	if state_manager.get_item('face_debugger_items') is None:
+		state_manager.set_item('face_debugger_items', config.get_str_list('processors', 'face_debugger_items', 'kps'))
+	logger.debug(f'Initialized state - execution_providers: {state_manager.get_item("execution_providers")}', __name__)
+
+
+async def websocket_process(websocket : WebSocket) -> None:
+	await websocket.accept()
+	init_default_state()
+
+	if state_manager.get_item('processors') is None:
+		state_manager.set_item('processors', ['face_swapper'])
+
+	while True:
+		message = await websocket.receive()
+
+		if message['type'] == 'websocket.disconnect':
+			logger.debug('Client disconnected', __name__)
+			break
+
+		if message['type'] == 'websocket.receive':
+			if 'bytes' in message:
+				logger.debug(f'Received {len(message["bytes"])} bytes', __name__)
+
+				target_vision_frame = cv2.imdecode(numpy.frombuffer(message['bytes'], numpy.uint8), cv2.IMREAD_COLOR)
+				if target_vision_frame is None:
+					logger.error('Failed to decode target image!', __name__)
+					continue
+
+				logger.debug(f'Decoded target frame shape: {target_vision_frame.shape}', __name__)
+				temp_vision_frame = process_stream_frame(target_vision_frame)
+				if temp_vision_frame is None:
+					continue
+
+				success, result_bytes = cv2.imencode('.jpg', temp_vision_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 50])
+				if success:
+					await websocket.send_bytes(result_bytes.tobytes())
+
+
+async def process_incoming_video_track(track : Any, frame_queue : Any) -> None:
+	from aiortc.mediastreams import MediaStreamError
+
+	logger.debug(f'Track received: {track.kind}', __name__)
+	max_fps = 60
+	min_frame_time = 1.0 / max_fps
+	last_process_time = 0.0
+
+	try:
+		while True:
+			try:
+				frame = await track.recv()
+			except MediaStreamError:
+				logger.info('Media stream ended (connection closed)', __name__)
+				break
+			except Exception as e:
+				logger.error(f'Error receiving frame: {e}', __name__)
+				break
+
+			current_time = asyncio.get_event_loop().time()
+			time_since_last = current_time - last_process_time
+
+			if time_since_last < min_frame_time:
+				continue
+
+			img = frame.to_ndarray(format='bgr24')
+			logger.debug(f'Received frame shape: {img.shape}', __name__)
+			temp_vision_frame = process_stream_frame(img)
+
+			if temp_vision_frame is not None:
+				new_frame = VideoFrame.from_ndarray(temp_vision_frame, format='bgr24')
+				new_frame.pts = frame.pts
+				new_frame.time_base = frame.time_base
+
+				if not frame_queue.full():
+					await frame_queue.put(new_frame)
+					last_process_time = current_time
+	except Exception as e:
+		logger.error(f'Unexpected error in video processing: {e}', __name__)
+	finally:
+		logger.info('Video processing task completed', __name__)
+
+
+async def recv_from_queue(frame_queue : Any) -> Any:
+	frame = await frame_queue.get()
+	return frame
+
+
+async def webrtc_offer(request : Request) -> JSONResponse:
+	init_default_state()
+
+	if state_manager.get_item('processors') is None:
+		state_manager.set_item('processors', ['face_swapper'])
+
+	params = await request.json()
+	offer = RTCSessionDescription(sdp=params['sdp'], type=params['type'])
+
+	pc = RTCPeerConnection()
+	pcs.add(pc)
+
+	buffer_size = state_manager.get_item('stream_buffer_size') or 30
+	logger.info(f'Creating WebRTC output queue with buffer size: {buffer_size}', __name__)
+
+	processed_track = VideoStreamTrack()
+	processed_track.frame_queue = asyncio.Queue(maxsize=buffer_size)
+	processed_track.recv = partial(recv_from_queue, processed_track.frame_queue)
+
+	pc.addTrack(processed_track)
+
+	await pc.setRemoteDescription(offer)
+
+	for transceiver in pc.getTransceivers():
+		if transceiver.receiver and transceiver.receiver.track:
+			track = transceiver.receiver.track
+			if track.kind == 'video':
+				logger.info('Found video track, starting processing', __name__)
+				asyncio.create_task(process_incoming_video_track(track, processed_track.frame_queue))
+			if track.kind == 'audio':
+				logger.info('Found audio track, forwarding as-is', __name__)
+				pc.addTrack(track)
+
+	answer = await pc.createAnswer()
+	await pc.setLocalDescription(answer)
+
+	return JSONResponse({'sdp': pc.localDescription.sdp, 'type': pc.localDescription.type})
