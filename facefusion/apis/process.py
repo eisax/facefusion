@@ -43,7 +43,7 @@ def init_default_state() -> None:
 	if state_manager.get_item('face_selector_order') is None:
 		state_manager.set_item('face_selector_order', config.get_str_value('face_selector', 'face_selector_order', 'large-small'))
 	if state_manager.get_item('face_mask_types') is None:
-		state_manager.set_item('face_mask_types', config.get_str_list('face_masker', 'face_mask_types', 'box'))
+		state_manager.set_item('face_mask_types', config.get_str_list('face_masker', 'face_mask_types', 'occlusion'))
 	if state_manager.get_item('face_mask_blur') is None:
 		state_manager.set_item('face_mask_blur', config.get_float_value('face_masker', 'face_mask_blur', '0.3'))
 	if state_manager.get_item('face_mask_padding') is None:
