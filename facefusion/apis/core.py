@@ -3,6 +3,7 @@ from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.routing import Route, WebSocketRoute
 
+from facefusion.apis.choices import get_choices
 from facefusion.apis.ping import websocket_ping
 from facefusion.apis.process import webrtc_offer, websocket_process
 from facefusion.apis.session import create_session, create_session_guard, destroy_session, get_session, refresh_session
@@ -18,6 +19,7 @@ def create_api() -> Starlette:
 		Route('/session', get_session, methods = [ 'GET' ], middleware = [ session_guard ]),
 		Route('/session', refresh_session, methods = [ 'PUT' ]),
 		Route('/session', destroy_session, methods = [ 'DELETE' ], middleware = [ session_guard ]),
+		Route('/choices', get_choices, methods = [ 'GET' ]),
 		Route('/state', get_state, methods = [ 'GET' ], middleware = [ session_guard ]),
 		Route('/state', set_state, methods = [ 'PUT' ], middleware = [ session_guard ]),
 		Route('/upload/source', upload_source, methods = [ 'POST' ], middleware = [ session_guard ]),

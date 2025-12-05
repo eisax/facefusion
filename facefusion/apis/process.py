@@ -92,6 +92,25 @@ async def websocket_process(websocket : WebSocket) -> None:
 					continue
 
 				logger.debug(f'Decoded target frame shape: {target_vision_frame.shape}', __name__)
+
+				output_resolution = state_manager.get_item('output_resolution')
+				if output_resolution and output_resolution != 'original':
+					resolution_map =\
+					{
+						'480p': (640, 480),
+						'720p': (1280, 720),
+						'1080p': (1920, 1080)
+					}
+					if output_resolution in resolution_map:
+						target_width, target_height = resolution_map[output_resolution]
+						current_height, current_width = target_vision_frame.shape[:2]
+						if current_width > target_width or current_height > target_height:
+							scale = min(target_width / current_width, target_height / current_height)
+							new_width = int(current_width * scale)
+							new_height = int(current_height * scale)
+							target_vision_frame = cv2.resize(target_vision_frame, (new_width, new_height), interpolation = cv2.INTER_AREA)
+							logger.debug(f'Downscaled target from {current_width}x{current_height} to {new_width}x{new_height}', __name__)
+
 				temp_vision_frame = process_stream_frame(target_vision_frame)
 				if temp_vision_frame is None:
 					continue
@@ -105,7 +124,7 @@ async def process_incoming_video_track(track : Any, frame_queue : Any) -> None:
 	from aiortc.mediastreams import MediaStreamError
 
 	logger.debug(f'Track received: {track.kind}', __name__)
-	max_fps = 60
+	max_fps = 30
 	min_frame_time = 1.0 / max_fps
 	last_process_time = 0.0
 
@@ -128,6 +147,25 @@ async def process_incoming_video_track(track : Any, frame_queue : Any) -> None:
 
 			img = frame.to_ndarray(format='bgr24')
 			logger.debug(f'Received frame shape: {img.shape}', __name__)
+
+			output_resolution = state_manager.get_item('output_resolution')
+			if output_resolution and output_resolution != 'original':
+				resolution_map =\
+				{
+					'480p': (640, 480),
+					'720p': (1280, 720),
+					'1080p': (1920, 1080)
+				}
+				if output_resolution in resolution_map:
+					target_width, target_height = resolution_map[output_resolution]
+					current_height, current_width = img.shape[:2]
+					if current_width > target_width or current_height > target_height:
+						scale = min(target_width / current_width, target_height / current_height)
+						new_width = int(current_width * scale)
+						new_height = int(current_height * scale)
+						img = cv2.resize(img, (new_width, new_height), interpolation = cv2.INTER_AREA)
+						logger.debug(f'Downscaled target from {current_width}x{current_height} to {new_width}x{new_height}', __name__)
+
 			temp_vision_frame = process_stream_frame(img)
 
 			if temp_vision_frame is not None:
@@ -152,16 +190,13 @@ async def recv_from_queue(frame_queue : Any) -> Any:
 async def webrtc_offer(request : Request) -> JSONResponse:
 	init_default_state()
 
-	if state_manager.get_item('processors') is None:
-		state_manager.set_item('processors', ['face_swapper'])
-
 	params = await request.json()
 	offer = RTCSessionDescription(sdp=params['sdp'], type=params['type'])
 
 	pc = RTCPeerConnection()
 	pcs.add(pc)
 
-	buffer_size = state_manager.get_item('stream_buffer_size') or 30
+	buffer_size = state_manager.get_item('stream_buffer_size') or 10
 	logger.info(f'Creating WebRTC output queue with buffer size: {buffer_size}', __name__)
 
 	processed_track = VideoStreamTrack()
