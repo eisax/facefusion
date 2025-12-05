@@ -4,7 +4,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.routing import Route, WebSocketRoute
 
 from facefusion.apis.ping import websocket_ping
-from facefusion.apis.process import websocket_process, webrtc_offer
+from facefusion.apis.process import webrtc_offer, websocket_process
 from facefusion.apis.session import create_session, create_session_guard, destroy_session, get_session, refresh_session
 from facefusion.apis.state import get_state, set_state
 from facefusion.apis.upload import upload_source, upload_target

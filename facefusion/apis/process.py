@@ -1,13 +1,14 @@
 import asyncio
+from functools import partial
+from typing import Any, Set, TypeAlias
+
 import cv2
 import numpy
 from aiortc import RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
 from av import VideoFrame
-from functools import partial
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.websockets import WebSocket
-from typing import Any, Set, TypeAlias
 
 from facefusion import config, logger, state_manager
 from facefusion.streamer import process_stream_frame
