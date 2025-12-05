@@ -5,6 +5,7 @@ from starlette.responses import JSONResponse
 from starlette.status import HTTP_200_OK, HTTP_400_BAD_REQUEST
 
 from facefusion import logger, state_manager
+from facefusion.vision import count_video_frame_total, detect_video_fps, detect_video_resolution
 
 
 async def upload_source(request : Request) -> JSONResponse:
@@ -44,4 +45,13 @@ async def upload_target(request : Request) -> JSONResponse:
 
 	state_manager.set_item('target_path', target_path)
 
-	return JSONResponse({'message': 'Target uploaded', 'path': target_path}, status_code = HTTP_200_OK)
+	response_data = {'message': 'Target uploaded', 'path': target_path}
+
+	if suffix == '.mp4':
+		frame_total = count_video_frame_total(target_path)
+		fps = detect_video_fps(target_path)
+		resolution = detect_video_resolution(target_path)
+		response_data['video_info'] = {'frame_total': frame_total, 'fps': fps, 'resolution': resolution}
+		logger.debug(f'Video metadata - frames: {frame_total}, fps: {fps}, resolution: {resolution}', __name__)
+
+	return JSONResponse(response_data, status_code = HTTP_200_OK)
