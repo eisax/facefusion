@@ -72,9 +72,6 @@ async def websocket_process(websocket : WebSocket) -> None:
 	await websocket.accept()
 	init_default_state()
 
-	if state_manager.get_item('processors') is None:
-		state_manager.set_item('processors', ['face_swapper'])
-
 	while True:
 		message = await websocket.receive()
 
@@ -120,7 +117,7 @@ async def websocket_process(websocket : WebSocket) -> None:
 					await websocket.send_bytes(result_bytes.tobytes())
 
 
-async def process_incoming_video_track(track : Any, frame_queue : Any) -> None:
+async def process_incoming_video_track(track : Any, frame_queue : Any, output_track : Any = None) -> None:
 	from aiortc.mediastreams import MediaStreamError
 
 	logger.debug(f'Track received: {track.kind}', __name__)
@@ -173,9 +170,24 @@ async def process_incoming_video_track(track : Any, frame_queue : Any) -> None:
 				new_frame.pts = frame.pts
 				new_frame.time_base = frame.time_base
 
-				if not frame_queue.full():
-					await frame_queue.put(new_frame)
+				if frame_queue.full():
+					try:
+						frame_queue.get_nowait()
+					except asyncio.QueueEmpty:
+						pass
+
+				try:
+					frame_queue.put_nowait(new_frame)
 					last_process_time = current_time
+
+					if output_track and not output_track.ready_sent:
+						output_track.ready_sent = True
+						logger.info('First frame processed successfully', __name__)
+						if output_track.data_channel and output_track.data_channel.readyState == 'open':
+							output_track.data_channel.send('ready')
+							logger.info('Ready signal sent to client', __name__)
+				except asyncio.QueueFull:
+					logger.debug('Frame queue full, frame dropped', __name__)
 	except Exception as e:
 		logger.error(f'Unexpected error in video processing: {e}', __name__)
 	finally:
@@ -196,14 +208,21 @@ async def webrtc_offer(request : Request) -> JSONResponse:
 	pc = RTCPeerConnection()
 	pcs.add(pc)
 
-	buffer_size = state_manager.get_item('stream_buffer_size') or 10
+	buffer_size = state_manager.get_item('stream_buffer_size') or 30
 	logger.info(f'Creating WebRTC output queue with buffer size: {buffer_size}', __name__)
 
 	processed_track = VideoStreamTrack()
 	processed_track.frame_queue = asyncio.Queue(maxsize=buffer_size)
 	processed_track.recv = partial(recv_from_queue, processed_track.frame_queue)
+	processed_track.data_channel = None
+	processed_track.ready_sent = False
 
 	pc.addTrack(processed_track)
+
+	@pc.on('datachannel')
+	def on_datachannel(channel : Any) -> None:
+		logger.info(f'Data channel received: {channel.label}', __name__)
+		processed_track.data_channel = channel
 
 	await pc.setRemoteDescription(offer)
 
@@ -212,7 +231,7 @@ async def webrtc_offer(request : Request) -> JSONResponse:
 			track = transceiver.receiver.track
 			if track.kind == 'video':
 				logger.info('Found video track, starting processing', __name__)
-				asyncio.create_task(process_incoming_video_track(track, processed_track.frame_queue))
+				asyncio.create_task(process_incoming_video_track(track, processed_track.frame_queue, processed_track))
 			if track.kind == 'audio':
 				logger.info('Found audio track, forwarding as-is', __name__)
 				pc.addTrack(track)
