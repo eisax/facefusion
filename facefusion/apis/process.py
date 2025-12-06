@@ -121,7 +121,7 @@ async def process_incoming_video_track(track : Any, frame_queue : Any, output_tr
 	from aiortc.mediastreams import MediaStreamError
 
 	logger.debug(f'Track received: {track.kind}', __name__)
-	max_fps = 30
+	max_fps = 60
 	min_frame_time = 1.0 / max_fps
 	last_process_time = 0.0
 
