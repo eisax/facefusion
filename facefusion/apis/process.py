@@ -6,6 +6,7 @@ import cv2
 import numpy
 from aiortc import RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
 from av import VideoFrame
+from starlette.datastructures import Headers
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.websockets import WebSocket
@@ -69,7 +70,13 @@ def init_default_state() -> None:
 
 
 async def websocket_process(websocket : WebSocket) -> None:
-	await websocket.accept()
+	headers = Headers(scope = websocket.scope)
+	protocol_header = headers.get('Sec-WebSocket-Protocol')
+	protocol, _, _ = protocol_header.partition(',')
+	subprotocol = protocol.strip()
+
+	await websocket.accept(subprotocol = subprotocol)
+
 	init_default_state()
 
 	while True:
