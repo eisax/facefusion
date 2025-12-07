@@ -17,9 +17,6 @@ from facefusion.processors.core import get_processors_modules
 from facefusion.types import Fps, StreamMode, VisionFrame
 from facefusion.vision import extract_vision_mask, read_static_images
 
-CACHED_SOURCE_VISION_FRAMES = None
-CACHED_SOURCE_PATHS = None
-
 
 def multi_process_capture(camera_capture : cv2.VideoCapture, camera_fps : Fps) -> Iterator[VisionFrame]:
 	capture_deque : Deque[VisionFrame] = deque()
@@ -48,30 +45,14 @@ def multi_process_capture(camera_capture : cv2.VideoCapture, camera_fps : Fps) -
 
 
 def process_stream_frame(target_vision_frame : VisionFrame) -> VisionFrame:
-	global CACHED_SOURCE_VISION_FRAMES, CACHED_SOURCE_PATHS
-
-	source_paths = state_manager.get_item('source_paths')
-	logger.debug(f'process_stream_frame - source_paths: {source_paths}', __name__)
-
-	if CACHED_SOURCE_PATHS != source_paths:
-		source_vision_frames = read_static_images(source_paths)
-		CACHED_SOURCE_VISION_FRAMES = source_vision_frames
-		CACHED_SOURCE_PATHS = source_paths
-		logger.debug(f'process_stream_frame - loaded and cached {len(source_vision_frames)} source frames', __name__)
-	else:
-		source_vision_frames = CACHED_SOURCE_VISION_FRAMES
-		logger.debug(f'process_stream_frame - using cached {len(source_vision_frames)} source frames', __name__)
+	source_vision_frames = read_static_images(state_manager.get_item('source_paths'))
 	source_audio_frame = create_empty_audio_frame()
 	source_voice_frame = create_empty_audio_frame()
 	temp_vision_frame = target_vision_frame.copy()
 	temp_vision_mask = extract_vision_mask(temp_vision_frame)
 
 	for processor_module in get_processors_modules(state_manager.get_item('processors')):
-		logger.debug(f'Processing with module: {processor_module.__name__}', __name__)
-		pre_process_result = processor_module.pre_process('stream')
-		logger.debug(f'Pre-process result for {processor_module.__name__}: {pre_process_result}', __name__)
-		if pre_process_result:
-			logger.debug(f'Running process_frame for {processor_module.__name__}', __name__)
+		if processor_module.pre_process('stream'):
 			temp_vision_frame, temp_vision_mask = processor_module.process_frame(
 			{
 				'reference_vision_frame': target_vision_frame,
@@ -82,7 +63,6 @@ def process_stream_frame(target_vision_frame : VisionFrame) -> VisionFrame:
 				'temp_vision_frame': temp_vision_frame,
 				'temp_vision_mask': temp_vision_mask
 			})
-			logger.debug(f'Finished process_frame for {processor_module.__name__}', __name__)
 
 	return temp_vision_frame
 

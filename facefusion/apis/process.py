@@ -237,7 +237,7 @@ async def webrtc_offer(request : Request) -> JSONResponse:
 	h264.DEFAULT_BITRATE = bitrate_bps
 	h264.MIN_BITRATE = max(500000, bitrate_bps // 2)
 	h264.MAX_BITRATE = max(bitrate_bps * 2, 3000000)
-	logger.info(f'WebRTC setup: encoder={encoder}, DEFAULT={h264.DEFAULT_BITRATE/1000} kbps, MIN={h264.MIN_BITRATE/1000} kbps, MAX={h264.MAX_BITRATE/1000} kbps', __name__)
+	logger.info(f'WebRTC setup: encoder={encoder}, DEF={h264.DEFAULT_BITRATE/1000} kbps, MIN={h264.MIN_BITRATE/1000} kbps, MAX={h264.MAX_BITRATE/1000} kbps', __name__)
 
 	pc = RTCPeerConnection()
 	pcs.add(pc)
@@ -256,7 +256,6 @@ async def webrtc_offer(request : Request) -> JSONResponse:
 
 	async def monitor_and_set_bitrate() -> None:
 		for attempt in range(30):
-			await asyncio.sleep(0.3)
 			if hasattr(sender, '_RTCRtpSender__encoder') and sender._RTCRtpSender__encoder:
 				encoder = sender._RTCRtpSender__encoder
 				encoder_type = type(encoder).__name__
