@@ -230,14 +230,33 @@ async def webrtc_offer(request : Request) -> JSONResponse:
 
 	params = await request.json()
 	offer = RTCSessionDescription(sdp=params['sdp'], type=params['type'])
-	bitrate = int(params.get('bitrate', 1000))
+	bitrate = int(params.get('bitrate', 0))
 	encoder = params.get('encoder', 'VP8')
-	bitrate_bps = bitrate * 1000
 
-	h264.DEFAULT_BITRATE = bitrate_bps
-	h264.MIN_BITRATE = max(500000, bitrate_bps // 2)
-	h264.MAX_BITRATE = max(bitrate_bps * 2, 3000000)
-	logger.info(f'WebRTC setup: encoder={encoder}, DEF={h264.DEFAULT_BITRATE/1000} kbps, MIN={h264.MIN_BITRATE/1000} kbps, MAX={h264.MAX_BITRATE/1000} kbps', __name__)
+	if bitrate == 0:
+		bitrate_bps = 100000
+		h264.DEFAULT_BITRATE = bitrate_bps
+		h264.MIN_BITRATE = 100000
+		h264.MAX_BITRATE = 2000000
+		logger.info(
+			f'WebRTC setup: mode=auto, encoder={encoder}, '
+			f'DEF={h264.DEFAULT_BITRATE/1000} kbps, '
+			f'MIN={h264.MIN_BITRATE/1000} kbps, MAX={h264.MAX_BITRATE/1000} kbps',
+			__name__
+		)
+		adaptive_bitrate = True
+	else:
+		bitrate_bps = bitrate * 1000
+		h264.DEFAULT_BITRATE = bitrate_bps
+		h264.MIN_BITRATE = max(500000, bitrate_bps // 2)
+		h264.MAX_BITRATE = max(bitrate_bps * 2, 3000000)
+		logger.info(
+			f'WebRTC setup: mode=manual, encoder={encoder}, '
+			f'DEF={h264.DEFAULT_BITRATE/1000} kbps, '
+			f'MIN={h264.MIN_BITRATE/1000} kbps, MAX={h264.MAX_BITRATE/1000} kbps',
+			__name__
+		)
+		adaptive_bitrate = False
 
 	pc = RTCPeerConnection()
 	pcs.add(pc)
@@ -251,23 +270,70 @@ async def webrtc_offer(request : Request) -> JSONResponse:
 	processed_track.data_channel = None
 	processed_track.ready_sent = False
 	processed_track._target_bitrate = bitrate_bps
+	processed_track._adaptive = adaptive_bitrate
+	processed_track._current_bitrate = bitrate_bps
 
 	sender = pc.addTrack(processed_track)
 
 	async def monitor_and_set_bitrate() -> None:
+		encoder_obj = None
 		for attempt in range(30):
 			if hasattr(sender, '_RTCRtpSender__encoder') and sender._RTCRtpSender__encoder:
-				encoder = sender._RTCRtpSender__encoder
-				encoder_type = type(encoder).__name__
-				if hasattr(encoder, 'target_bitrate'):
-					old_bitrate = encoder.target_bitrate
-					encoder.target_bitrate = bitrate_bps
-					logger.info(f'Encoder type: {encoder_type}, updated bitrate from {old_bitrate/1000} kbps to {bitrate_bps/1000} kbps', __name__)
+				encoder_obj = sender._RTCRtpSender__encoder
+				encoder_type = type(encoder_obj).__name__
+				if hasattr(encoder_obj, 'target_bitrate'):
+					old_bitrate = encoder_obj.target_bitrate
+					encoder_obj.target_bitrate = bitrate_bps
+					logger.info(
+						f'Encoder type: {encoder_type}, '
+						f'updated bitrate from {old_bitrate/1000} kbps to {bitrate_bps/1000} kbps',
+						__name__
+					)
+					if hasattr(encoder_obj, 'codec') and encoder_obj.codec:
+						logger.info(
+							f'Encoder codec context: {encoder_obj.codec.name if hasattr(encoder_obj.codec, "name") else "unknown"}',
+							__name__
+						)
+					break
+			#await asyncio.sleep(0.3)
 
-					if hasattr(encoder, 'codec') and encoder.codec:
-						logger.info(f'Encoder codec context: {encoder.codec.name if hasattr(encoder.codec, "name") else "unknown"}', __name__)
-					return
-		logger.warn(f'Encoder not created after 9 seconds', __name__)
+		if not encoder_obj:
+			logger.warn('Encoder not created after 9 seconds', __name__)
+			return
+
+		if not adaptive_bitrate:
+			return
+
+		#await asyncio.sleep(2)
+		stable_checks = 0
+		INCREASE_STEP = 50000
+		DECREASE_FACTOR = 0.9
+
+		while True:
+			await asyncio.sleep(0.5)
+
+			if not hasattr(encoder_obj, 'target_bitrate'):
+				break
+
+			queue_ratio = processed_track.frame_queue.qsize() / buffer_size
+
+			if queue_ratio > 0.7:
+				new_bitrate = max(int(processed_track._current_bitrate * DECREASE_FACTOR), h264.MIN_BITRATE)
+				processed_track._current_bitrate = new_bitrate
+				encoder_obj.target_bitrate = new_bitrate
+				stable_checks = 0
+				logger.info(f'Auto: decreased to {new_bitrate/1000} kbps (congestion)', __name__)
+			elif queue_ratio < 0.3:
+				stable_checks += 1
+				if stable_checks >= 4:
+					new_bitrate = min(processed_track._current_bitrate + INCREASE_STEP, h264.MAX_BITRATE)
+					if new_bitrate > processed_track._current_bitrate:
+						processed_track._current_bitrate = new_bitrate
+						encoder_obj.target_bitrate = new_bitrate
+						logger.info(f'Auto: increased to {new_bitrate/1000} kbps (stable)', __name__)
+					stable_checks = 0
+			else:
+				stable_checks = 0
 
 	asyncio.create_task(monitor_and_set_bitrate())
 
