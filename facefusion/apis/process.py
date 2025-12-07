@@ -5,6 +5,7 @@ from typing import Any, Optional, Set, TypeAlias
 import cv2
 import numpy
 from aiortc import RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
+from aiortc.codecs import h264
 from av import VideoFrame
 from starlette.datastructures import Headers
 from starlette.requests import Request
@@ -126,6 +127,9 @@ async def process_incoming_video_track(track : Any, frame_queue : Any, output_tr
 	max_fps = 60
 	min_frame_time = 1.0 / max_fps
 	last_process_time = 0.0
+	frame_counter = 0
+	frame_skip = 2
+	last_processed_frame = None
 
 	try:
 		while True:
@@ -165,7 +169,16 @@ async def process_incoming_video_track(track : Any, frame_queue : Any, output_tr
 						img = cv2.resize(img, (new_width, new_height), interpolation = cv2.INTER_AREA)
 						logger.debug(f'Downscaled target from {current_width}x{current_height} to {new_width}x{new_height}', __name__)
 
-			temp_vision_frame = process_stream_frame(img)
+			frame_counter += 1
+			if frame_counter % frame_skip == 0:
+				temp_vision_frame = process_stream_frame(img)
+				last_processed_frame = temp_vision_frame
+			else:
+				if last_processed_frame is not None:
+					temp_vision_frame = last_processed_frame
+				else:
+					temp_vision_frame = process_stream_frame(img)
+					last_processed_frame = temp_vision_frame
 
 			if temp_vision_frame is not None:
 				new_frame = VideoFrame.from_ndarray(temp_vision_frame, format='bgr24')
@@ -182,9 +195,9 @@ async def process_incoming_video_track(track : Any, frame_queue : Any, output_tr
 					frame_queue.put_nowait(new_frame)
 					last_process_time = current_time
 
-					if output_track and not output_track.ready_sent:
+					if output_track and not output_track.ready_sent and frame_queue.qsize() >= int(frame_queue.maxsize * 0.5):
 						output_track.ready_sent = True
-						logger.info('First frame processed successfully', __name__)
+						logger.info(f'Buffer ready ({frame_queue.qsize()}/{frame_queue.maxsize} frames), sending ready signal', __name__)
 						if output_track.data_channel and output_track.data_channel.readyState == 'open':
 							output_track.data_channel.send('ready')
 							logger.info('Ready signal sent to client', __name__)
@@ -217,6 +230,14 @@ async def webrtc_offer(request : Request) -> JSONResponse:
 
 	params = await request.json()
 	offer = RTCSessionDescription(sdp=params['sdp'], type=params['type'])
+	bitrate = int(params.get('bitrate', 1000))
+	encoder = params.get('encoder', 'VP8')
+	bitrate_bps = bitrate * 1000
+
+	h264.DEFAULT_BITRATE = bitrate_bps
+	h264.MIN_BITRATE = max(500000, bitrate_bps // 2)
+	h264.MAX_BITRATE = max(bitrate_bps * 2, 3000000)
+	logger.info(f'WebRTC setup: encoder={encoder}, DEFAULT={h264.DEFAULT_BITRATE/1000} kbps, MIN={h264.MIN_BITRATE/1000} kbps, MAX={h264.MAX_BITRATE/1000} kbps', __name__)
 
 	pc = RTCPeerConnection()
 	pcs.add(pc)
@@ -229,8 +250,27 @@ async def webrtc_offer(request : Request) -> JSONResponse:
 	processed_track.recv = partial(recv_from_queue, processed_track.frame_queue)
 	processed_track.data_channel = None
 	processed_track.ready_sent = False
+	processed_track._target_bitrate = bitrate_bps
 
-	pc.addTrack(processed_track)
+	sender = pc.addTrack(processed_track)
+
+	async def monitor_and_set_bitrate() -> None:
+		for attempt in range(30):
+			await asyncio.sleep(0.3)
+			if hasattr(sender, '_RTCRtpSender__encoder') and sender._RTCRtpSender__encoder:
+				encoder = sender._RTCRtpSender__encoder
+				encoder_type = type(encoder).__name__
+				if hasattr(encoder, 'target_bitrate'):
+					old_bitrate = encoder.target_bitrate
+					encoder.target_bitrate = bitrate_bps
+					logger.info(f'Encoder type: {encoder_type}, updated bitrate from {old_bitrate/1000} kbps to {bitrate_bps/1000} kbps', __name__)
+
+					if hasattr(encoder, 'codec') and encoder.codec:
+						logger.info(f'Encoder codec context: {encoder.codec.name if hasattr(encoder.codec, "name") else "unknown"}', __name__)
+					return
+		logger.warn(f'Encoder not created after 9 seconds', __name__)
+
+	asyncio.create_task(monitor_and_set_bitrate())
 
 	@pc.on('datachannel')
 	def on_datachannel(channel : Any) -> None:
