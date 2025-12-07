@@ -1,6 +1,6 @@
 import asyncio
 from functools import partial
-from typing import Any, Set, TypeAlias
+from typing import Any, Optional, Set, TypeAlias
 
 import cv2
 import numpy
@@ -70,13 +70,8 @@ def init_default_state() -> None:
 
 
 async def websocket_process(websocket : WebSocket) -> None:
-	headers = Headers(scope = websocket.scope)
-	protocol_header = headers.get('Sec-WebSocket-Protocol')
-	protocol, _, _ = protocol_header.partition(',')
-	subprotocol = protocol.strip()
-
+	subprotocol = get_requested_subprotocol(websocket)
 	await websocket.accept(subprotocol = subprotocol)
-
 	init_default_state()
 
 	while True:
@@ -204,6 +199,17 @@ async def process_incoming_video_track(track : Any, frame_queue : Any, output_tr
 async def recv_from_queue(frame_queue : Any) -> Any:
 	frame = await frame_queue.get()
 	return frame
+
+
+def get_requested_subprotocol(websocket : WebSocket) -> Optional[str]:
+	headers = Headers(scope = websocket.scope)
+	protocol_header = headers.get('Sec-WebSocket-Protocol')
+
+	if protocol_header:
+		protocol, _, _ = protocol_header.partition(',')
+		return protocol.strip()
+
+	return None
 
 
 async def webrtc_offer(request : Request) -> JSONResponse:
