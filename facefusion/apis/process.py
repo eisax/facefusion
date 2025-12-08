@@ -769,9 +769,11 @@ async def webrtc_stream_offer(request : Request) -> JSONResponse:
 
 	await pc.setRemoteDescription(offer)
 
-	logger.info(f'Starting stream processing from URL', __name__)
+	audio_url = state_manager.get_item('target_audio_path') or stream_url
+	logger.info(f'Starting stream processing from URL (video: {stream_url[:50]}..., audio: {audio_url[:50]}...)', __name__)
+
 	video_task = asyncio.create_task(process_stream_from_url(stream_url, processed_track.frame_queue, processed_track))
-	audio_task = asyncio.create_task(process_audio_from_url(stream_url, audio_track.audio_queue, processed_track))
+	audio_task = asyncio.create_task(process_audio_from_url(audio_url, audio_track.audio_queue, processed_track))
 	stream_tasks.extend([video_task, audio_task])
 
 	answer = await pc.createAnswer()

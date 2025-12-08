@@ -46,17 +46,40 @@ async def stream_target(request : Request) -> JSONResponse:
 
 	logger.info(f'Extracting stream URL from {url} at {quality}', __name__)
 
-	ydl = yt_dlp.YoutubeDL(ydl_opts)
-	info = ydl.extract_info(url, download = False)
+	try:
+		ydl = yt_dlp.YoutubeDL(ydl_opts)
+		info = ydl.extract_info(url, download = False)
+	except Exception as e:
+		logger.error(f'Failed to extract video information: {e}', __name__)
+		return JSONResponse({'message': f'Failed to extract video information: {str(e)}'}, status_code = HTTP_500_INTERNAL_SERVER_ERROR)
 
 	if not info:
 		logger.error('Failed to extract video information', __name__)
 		return JSONResponse({'message': 'Failed to extract video information'}, status_code = HTTP_500_INTERNAL_SERVER_ERROR)
 
 	stream_url = info.get('url')
+
 	if not stream_url:
-		logger.error('No stream URL found', __name__)
+		if 'requested_formats' in info and len(info['requested_formats']) > 0:
+			stream_url = info['requested_formats'][0].get('url')
+			logger.info('Using URL from requested_formats (video track)', __name__)
+		elif 'formats' in info and len(info['formats']) > 0:
+			for fmt in reversed(info['formats']):
+				if fmt.get('url') and fmt.get('vcodec') != 'none':
+					stream_url = fmt['url']
+					logger.info(f'Using URL from format: {fmt.get("format_id")}', __name__)
+					break
+
+	if not stream_url:
+		logger.error('No stream URL found in any format', __name__)
+		logger.debug(f'Available keys in info: {list(info.keys())}', __name__)
 		return JSONResponse({'message': 'No stream URL found'}, status_code = HTTP_500_INTERNAL_SERVER_ERROR)
+
+	audio_url = None
+	if 'requested_formats' in info and len(info['requested_formats']) > 1:
+		audio_url = info['requested_formats'][1].get('url')
+		if audio_url:
+			logger.info('Found separate audio track URL', __name__)
 
 	duration = info.get('duration')
 	fps = info.get('fps')
@@ -70,6 +93,13 @@ async def stream_target(request : Request) -> JSONResponse:
 
 	state_manager.set_item('target_path', stream_url)
 	state_manager.set_item('is_remote_stream', True)
+
+	if audio_url:
+		state_manager.set_item('target_audio_path', audio_url)
+		logger.info('Audio URL stored in state', __name__)
+	else:
+		state_manager.set_item('target_audio_path', stream_url)
+		logger.info('Using video URL for audio (embedded audio)', __name__)
 
 	if total_frames:
 		state_manager.set_item('target_total_frames', total_frames)
