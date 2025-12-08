@@ -315,6 +315,12 @@ async def process_incoming_video_track(track : Any, frame_queue : Any, output_tr
 						if output_track.data_channel and output_track.data_channel.readyState == 'open':
 							output_track.data_channel.send('ready')
 							logger.info('Ready signal sent to client', __name__)
+
+					if output_track and output_track.data_channel and output_track.data_channel.readyState == 'open':
+						try:
+							output_track.data_channel.send(f'frame:{frame_counter}')
+						except Exception:
+							pass
 				except asyncio.QueueFull:
 					logger.debug('Frame queue full, frame dropped', __name__)
 	except Exception as e:
@@ -516,6 +522,12 @@ async def process_stream_from_url(stream_url : str, frame_queue : Any, output_tr
 						logger.info(f'Buffer ready ({frame_queue.qsize()}/{frame_queue.maxsize} frames)', __name__)
 						if output_track.data_channel and output_track.data_channel.readyState == 'open':
 							output_track.data_channel.send('ready')
+
+					if output_track and output_track.data_channel and output_track.data_channel.readyState == 'open':
+						try:
+							output_track.data_channel.send(f'frame:{frame_count}')
+						except Exception:
+							pass
 				except asyncio.QueueFull:
 					pass
 

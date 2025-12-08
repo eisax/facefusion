@@ -10,6 +10,7 @@ from facefusion.apis.session import create_session, create_session_guard, destro
 from facefusion.apis.state import get_state, set_state
 from facefusion.apis.stream import stream_target, download_target
 from facefusion.apis.upload import upload_source, upload_target
+from facefusion.apis.timeline import get_timeline
 
 
 def create_api() -> Starlette:
@@ -27,6 +28,7 @@ def create_api() -> Starlette:
 		Route('/upload/target', upload_target, methods = [ 'POST' ], middleware = [ session_guard ]),
 		Route('/stream/target', stream_target, methods = [ 'POST' ], middleware = [ session_guard ]),
 		Route('/download/target', download_target, methods = [ 'POST' ], middleware = [ session_guard ]),
+		Route('/timeline/{count:int}', get_timeline, methods = [ 'GET' ], middleware = [ session_guard ]),
 		Route('/webrtc/offer', webrtc_offer, methods = [ 'POST' ], middleware = [ session_guard ]),
 		Route('/stream/webrtc/offer', webrtc_stream_offer, methods = [ 'POST' ], middleware = [ session_guard ]),
 		WebSocketRoute('/ping', websocket_ping, middleware = [ session_guard ]),
