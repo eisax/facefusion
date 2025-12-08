@@ -43,9 +43,9 @@ def extract_frame_at_timestamp(stream_url : str, timestamp : float, width : int,
 async def get_timeline(request: Request) -> JSONResponse:
     """
     Return N preview frames (as base64 JPEGs) from the current target video,
-    resized to 320x240 for timeline preview.
+    resized to specified resolution for timeline preview.
 
-    Route: /timeline/{count:int}
+    Route: /timeline/{count:int}?width=160&height=120
     """
 
     # Extract and validate requested count
@@ -56,6 +56,16 @@ async def get_timeline(request: Request) -> JSONResponse:
 
     if count <= 0:
         return JSONResponse({'message': 'Count must be a positive integer'}, status_code=HTTP_400_BAD_REQUEST)
+
+    # Extract and validate resolution parameters
+    try:
+        preview_width = int(request.query_params.get('width', 160))
+        preview_height = int(request.query_params.get('height', 120))
+    except (TypeError, ValueError):
+        return JSONResponse({'message': 'Invalid width or height parameter'}, status_code=HTTP_400_BAD_REQUEST)
+
+    if preview_width <= 0 or preview_height <= 0 or preview_width > 1920 or preview_height > 1080:
+        return JSONResponse({'message': 'Width and height must be between 1 and 1920x1080'}, status_code=HTTP_400_BAD_REQUEST)
 
     target_path = state_manager.get_item('target_path')
     if not target_path:
@@ -91,11 +101,11 @@ async def get_timeline(request: Request) -> JSONResponse:
                 logger.warn(f'Failed to extract frame at {timestamp}s', __name__)
                 continue
 
-            thumb_bgr = fit_contain_frame(frame, (320, 240))
-            if thumb_bgr.shape[1] != 320 or thumb_bgr.shape[0] != 240:
-                thumb_bgr = cv2.resize(thumb_bgr, (320, 240))
+            thumb_bgr = fit_contain_frame(frame, (preview_width, preview_height))
+            if thumb_bgr.shape[1] != preview_width or thumb_bgr.shape[0] != preview_height:
+                thumb_bgr = cv2.resize(thumb_bgr, (preview_width, preview_height))
 
-            ok_enc, buf = cv2.imencode('.jpg', thumb_bgr)
+            ok_enc, buf = cv2.imencode('.jpg', thumb_bgr, [cv2.IMWRITE_JPEG_QUALITY, 50])
             if not ok_enc:
                 logger.warn(f'JPEG encode failed for timestamp {timestamp}s', __name__)
                 continue
@@ -123,25 +133,25 @@ async def get_timeline(request: Request) -> JSONResponse:
                 logger.warn(f'Failed reading frame {frame_number}', __name__)
                 continue
 
-            thumb_bgr = fit_contain_frame(frame, (320, 240))
-            if thumb_bgr.shape[1] != 320 or thumb_bgr.shape[0] != 240:
-                thumb_bgr = cv2.resize(thumb_bgr, (320, 240))
+            thumb_bgr = fit_contain_frame(frame, (preview_width, preview_height))
+            if thumb_bgr.shape[1] != preview_width or thumb_bgr.shape[0] != preview_height:
+                thumb_bgr = cv2.resize(thumb_bgr, (preview_width, preview_height))
 
-            ok_enc, buf = cv2.imencode('.jpg', thumb_bgr)
+            ok_enc, buf = cv2.imencode('.jpg', thumb_bgr, [cv2.IMWRITE_JPEG_QUALITY, 50])
             if not ok_enc:
                 logger.warn(f'JPEG encode failed for frame {frame_number}', __name__)
                 continue
             b64 = base64.b64encode(buf.tobytes()).decode('ascii')
             previews.append(b64)
 
-    logger.info(f'Returned {len(previews)}/{sample_count} timeline frames', __name__)
+    logger.info(f'Returned {len(previews)}/{sample_count} timeline frames at {preview_width}x{preview_height}', __name__)
 
     return JSONResponse({
         'message': 'ok',
         'count': len(previews),
         'requested': count,
-        'width': 320,
-        'height': 240,
+        'width': preview_width,
+        'height': preview_height,
         'format': 'jpeg',
         'frames': previews
     }, status_code=HTTP_200_OK)
