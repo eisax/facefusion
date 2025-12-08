@@ -35,6 +35,12 @@ async def upload_target(request : Request) -> JSONResponse:
 	if not file:
 		return JSONResponse({'message': 'No file provided'}, status_code = HTTP_400_BAD_REQUEST)
 
+	if isinstance(file, str):
+		return JSONResponse({'message': 'Expected file upload, got string. Use /stream/target for URLs'}, status_code = HTTP_400_BAD_REQUEST)
+
+	if not hasattr(file, 'filename'):
+		return JSONResponse({'message': 'Invalid file object'}, status_code = HTTP_400_BAD_REQUEST)
+
 	filename = file.filename
 	suffix = '.mp4' if filename and filename.endswith('.mp4') else '.jpg'
 
