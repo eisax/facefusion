@@ -8,7 +8,7 @@ from facefusion.apis.ping import websocket_ping
 from facefusion.apis.process import webrtc_offer, webrtc_stream_offer, websocket_process
 from facefusion.apis.session import create_session, create_session_guard, destroy_session, get_session, refresh_session
 from facefusion.apis.state import get_state, set_state
-from facefusion.apis.stream import stream_target
+from facefusion.apis.stream import stream_target, download_target
 from facefusion.apis.upload import upload_source, upload_target
 
 
@@ -26,6 +26,7 @@ def create_api() -> Starlette:
 		Route('/upload/source', upload_source, methods = [ 'POST' ], middleware = [ session_guard ]),
 		Route('/upload/target', upload_target, methods = [ 'POST' ], middleware = [ session_guard ]),
 		Route('/stream/target', stream_target, methods = [ 'POST' ], middleware = [ session_guard ]),
+		Route('/download/target', download_target, methods = [ 'POST' ], middleware = [ session_guard ]),
 		Route('/webrtc/offer', webrtc_offer, methods = [ 'POST' ], middleware = [ session_guard ]),
 		Route('/stream/webrtc/offer', webrtc_stream_offer, methods = [ 'POST' ], middleware = [ session_guard ]),
 		WebSocketRoute('/ping', websocket_ping, middleware = [ session_guard ]),

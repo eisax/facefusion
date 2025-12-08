@@ -9,6 +9,7 @@ import numpy
 from aiortc import RTCPeerConnection, RTCSessionDescription, VideoStreamTrack, AudioStreamTrack
 from aiortc.codecs import h264
 from av import VideoFrame, AudioFrame
+import fractions
 from starlette.datastructures import Headers
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -254,6 +255,9 @@ async def process_incoming_video_track(track : Any, frame_queue : Any, output_tr
 			except MediaStreamError:
 				logger.info('Media stream ended (connection closed)', __name__)
 				break
+			except asyncio.CancelledError:
+				logger.info('Video processing cancelled', __name__)
+				raise
 			except Exception as e:
 				logger.error(f'Error receiving frame: {e}', __name__)
 				break
@@ -324,257 +328,6 @@ async def recv_from_queue(frame_queue : Any) -> Any:
 	return frame
 
 
-async def process_remote_stream(stream_url : str, frame_queue : Any, output_track : Any = None) -> None:
-	logger.info(f'Opening remote stream: {stream_url}', __name__)
-
-	def read_stream() -> None:
-		ffmpeg_command =\
-		[
-			'ffmpeg',
-			'-user_agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-			'-reconnect', '1',
-			'-reconnect_streamed', '1',
-			'-reconnect_delay_max', '5',
-			'-i', stream_url,
-			'-r', '30',
-			'-f', 'rawvideo',
-			'-pix_fmt', 'bgr24',
-			'-'
-		]
-
-		try:
-			process = subprocess.Popen(ffmpeg_command, stdout = subprocess.PIPE, stderr = subprocess.PIPE, bufsize = 10**8)
-		except Exception as e:
-			logger.error(f'Failed to start ffmpeg: {e}', __name__)
-			return
-
-		logger.info('FFmpeg stream started', __name__)
-
-		import threading
-		import re
-
-		detected_resolution = [None, None]
-
-		def read_stderr() -> None:
-			for line in iter(process.stderr.readline, b''):
-				line_str = line.decode('utf-8', errors='ignore')
-				if 'Stream #0' in line_str and detected_resolution[0] is None:
-					match = re.search(r'(\d{3,4})x(\d{3,4})', line_str)
-					if match:
-						detected_resolution[0] = int(match.group(1))
-						detected_resolution[1] = int(match.group(2))
-						logger.info(f'Detected resolution from ffmpeg: {detected_resolution[0]}x{detected_resolution[1]}', __name__)
-
-		stderr_thread = threading.Thread(target = read_stderr, daemon = True)
-		stderr_thread.start()
-
-		import time
-		for _ in range(50):
-			if detected_resolution[0] is not None:
-				break
-			time.sleep(0.1)
-
-		if detected_resolution[0] is None:
-			logger.warn('Could not detect resolution, using 1280x720', __name__)
-			detected_resolution[0] = 1280
-			detected_resolution[1] = 720
-
-		width = detected_resolution[0]
-		height = detected_resolution[1]
-		frame_size = width * height * 3
-
-		logger.info(f'Using resolution: {width}x{height}, frame_size: {frame_size}', __name__)
-
-		target_fps = 30
-		frame_interval = 1.0 / target_fps
-		last_frame_time = time.time()
-		frame_count = 0
-		buffer_frames = []
-		min_buffer = 10
-
-		while True:
-			raw_frame = process.stdout.read(frame_size)
-			if not raw_frame:
-				logger.info('Stream ended', __name__)
-				break
-			if len(raw_frame) != frame_size:
-				logger.warn(f'Incomplete frame: got {len(raw_frame)} bytes, expected {frame_size}', __name__)
-				continue
-
-			frame = numpy.frombuffer(raw_frame, dtype = numpy.uint8).reshape((height, width, 3))
-
-			output_resolution = state_manager.get_item('output_resolution')
-			if output_resolution and output_resolution != 'original':
-				if output_resolution in RESOLUTION_MAP:
-					target_width, target_height = RESOLUTION_MAP[output_resolution]
-					current_height, current_width = frame.shape[:2]
-					if current_width > target_width or current_height > target_height:
-						scale = min(target_width / current_width, target_height / current_height)
-						new_width = int(current_width * scale)
-						new_height = int(current_height * scale)
-						frame = cv2.resize(frame, (new_width, new_height), interpolation = cv2.INTER_AREA)
-
-			if len(buffer_frames) < min_buffer:
-				buffer_frames.append(frame)
-				if len(buffer_frames) == min_buffer:
-					logger.info(f'Initial buffer filled with {min_buffer} frames', __name__)
-				continue
-
-			current_time = time.time()
-			elapsed = current_time - last_frame_time
-
-			if elapsed < frame_interval:
-				time.sleep(frame_interval - elapsed)
-				current_time = time.time()
-
-			processed_frame = process_stream_frame(frame)
-			if processed_frame is not None:
-				video_frame = VideoFrame.from_ndarray(processed_frame, format = 'bgr24')
-
-				pts = int(frame_count * 90000 / target_fps)
-				video_frame.pts = pts
-				video_frame.time_base = fractions.Fraction(1, 90000)
-
-				if frame_queue.full():
-					try:
-						frame_queue.get_nowait()
-					except asyncio.QueueEmpty:
-						pass
-
-				try:
-					frame_queue.put_nowait(video_frame)
-					if output_track and not output_track.ready_sent and frame_queue.qsize() >= int(frame_queue.maxsize * 0.5):
-						output_track.ready_sent = True
-						logger.info(f'Buffer ready ({frame_queue.qsize()}/{frame_queue.maxsize} frames), sending ready signal', __name__)
-						if output_track.data_channel and output_track.data_channel.readyState == 'open':
-							output_track.data_channel.send('ready')
-							logger.info('Ready signal sent to client', __name__)
-				except asyncio.QueueFull:
-					pass
-
-				last_frame_time = current_time
-				frame_count += 1
-
-		process.terminate()
-		process.wait()
-		logger.info('Stream reading completed', __name__)
-
-	await asyncio.get_event_loop().run_in_executor(None, read_stream)
-
-
-async def process_remote_audio_stream(audio_url : str, audio_queue : Any) -> None:
-	logger.info(f'Opening remote audio stream: {audio_url[:100]}...', __name__)
-
-	def read_audio_stream() -> None:
-		ffmpeg_command =\
-		[
-			'ffmpeg',
-			'-user_agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-			'-reconnect', '1',
-			'-reconnect_streamed', '1',
-			'-reconnect_delay_max', '5',
-			'-i', audio_url,
-			'-vn',
-			'-f', 's16le',
-			'-acodec', 'pcm_s16le',
-			'-ar', '48000',
-			'-ac', '2',
-			'-'
-		]
-
-		logger.info(f'Starting ffmpeg with command: {" ".join(ffmpeg_command[:10])}...', __name__)
-
-		try:
-			process = subprocess.Popen(ffmpeg_command, stdout = subprocess.PIPE, stderr = subprocess.PIPE, bufsize = 10**8)
-		except Exception as e:
-			logger.error(f'Failed to start ffmpeg for audio: {e}', __name__)
-			return
-
-		logger.info('FFmpeg audio process started successfully', __name__)
-
-		import threading
-		import time
-
-		stderr_lines = []
-
-		def log_stderr() -> None:
-			for line in iter(process.stderr.readline, b''):
-				line_str = line.decode('utf-8', errors='ignore').strip()
-				if line_str:
-					stderr_lines.append(line_str)
-					logger.info(f'FFmpeg audio: {line_str}', __name__)
-
-		stderr_thread = threading.Thread(target = log_stderr, daemon = True)
-		stderr_thread.start()
-
-		time.sleep(2)
-
-		sample_rate = 48000
-		channels = 2
-		samples_per_frame = 960
-		bytes_per_frame = samples_per_frame * channels * 2
-
-		audio_frame_count = 0
-		logger.info(f'Starting audio read loop, expecting {bytes_per_frame} bytes per frame', __name__)
-
-		frame_duration = samples_per_frame / sample_rate
-		start_time = time.time()
-		expected_time = start_time
-
-		while True:
-			raw_audio = process.stdout.read(bytes_per_frame)
-
-			if not raw_audio:
-				logger.warn(f'No audio data received. FFmpeg stderr: {stderr_lines[-5:] if stderr_lines else "none"}', __name__)
-				break
-
-			if len(raw_audio) != bytes_per_frame:
-				logger.warn(f'Audio stream ended or incomplete frame: got {len(raw_audio)} bytes, expected {bytes_per_frame}', __name__)
-				break
-
-			if audio_frame_count == 0:
-				logger.info('Successfully read first audio frame', __name__)
-
-			audio_array = numpy.frombuffer(raw_audio, dtype = numpy.int16)
-
-			audio_frame = AudioFrame(format = 's16', layout = 'stereo', samples = samples_per_frame)
-			audio_frame.sample_rate = sample_rate
-			audio_frame.pts = audio_frame_count * samples_per_frame
-			audio_frame.time_base = fractions.Fraction(1, sample_rate)
-
-			for plane in audio_frame.planes:
-				plane.update(audio_array.tobytes())
-
-			expected_time += frame_duration
-			current_time = time.time()
-			sleep_time = expected_time - current_time
-
-			if sleep_time > 0:
-				time.sleep(sleep_time)
-
-			if audio_queue.full():
-				try:
-					audio_queue.get_nowait()
-				except asyncio.QueueEmpty:
-					pass
-
-			try:
-				audio_queue.put_nowait(audio_frame)
-				if audio_frame_count % 100 == 0:
-					logger.debug(f'Audio frames sent: {audio_frame_count}, queue size: {audio_queue.qsize()}', __name__)
-			except asyncio.QueueFull:
-				pass
-
-			audio_frame_count += 1
-
-		logger.info(f'Audio stream ended after {audio_frame_count} frames', __name__)
-		process.terminate()
-		process.wait()
-		logger.info('Audio stream reading completed', __name__)
-
-	await asyncio.get_event_loop().run_in_executor(None, read_audio_stream)
-
-
 def get_requested_subprotocol(websocket : WebSocket) -> Optional[str]:
 	headers = Headers(scope = websocket.scope)
 	protocol_header = headers.get('Sec-WebSocket-Protocol')
@@ -604,6 +357,17 @@ async def webrtc_offer(request : Request) -> JSONResponse:
 
 	asyncio.create_task(monitor_and_set_bitrate(sender, bitrate_bps, adaptive_bitrate, processed_track, buffer_size))
 
+	processing_tasks = []
+
+	@pc.on('connectionstatechange')
+	async def on_connectionstatechange() -> None:
+		logger.info(f'WebRTC connection state: {pc.connectionState}', __name__)
+		if pc.connectionState == 'failed' or pc.connectionState == 'closed':
+			logger.info('WebRTC connection closed, cleaning up', __name__)
+			pcs.discard(pc)
+			for task in processing_tasks:
+				task.cancel()
+
 	@pc.on('datachannel')
 	def on_datachannel(channel : Any) -> None:
 		logger.info(f'Data channel received: {channel.label}', __name__)
@@ -616,7 +380,8 @@ async def webrtc_offer(request : Request) -> JSONResponse:
 			track = transceiver.receiver.track
 			if track.kind == 'video':
 				logger.info('Found video track, starting processing', __name__)
-				asyncio.create_task(process_incoming_video_track(track, processed_track.frame_queue, processed_track))
+				video_task = asyncio.create_task(process_incoming_video_track(track, processed_track.frame_queue, processed_track))
+				processing_tasks.append(video_task)
 			if track.kind == 'audio':
 				logger.info('Found audio track, forwarding as-is', __name__)
 				pc.addTrack(track)
@@ -625,6 +390,321 @@ async def webrtc_offer(request : Request) -> JSONResponse:
 	await pc.setLocalDescription(answer)
 
 	return JSONResponse({'sdp': pc.localDescription.sdp, 'type': pc.localDescription.type})
+
+
+async def process_stream_from_url(stream_url : str, frame_queue : Any, output_track : Any = None) -> None:
+	logger.info(f'Opening stream from URL: {stream_url[:100]}', __name__)
+
+	width = int(state_manager.get_item('target_width') or 1280)
+	height = int(state_manager.get_item('target_height') or 720)
+	target_fps = int(state_manager.get_item('target_fps') or 30)
+	duration = state_manager.get_item('target_duration') or 0
+
+	logger.info(f'Using metadata - Resolution: {width}x{height}, FPS: {target_fps}, Duration: {duration}s', __name__)
+
+	frame_size = width * height * 3
+	frame_interval = 1.0 / target_fps
+
+	import threading
+	import time
+
+	current_process = None
+	seek_position = [0.0]
+	stop_flag = [False]
+	lock = threading.Lock()
+
+	def start_ffmpeg(start_time : float) -> Any:
+		ffmpeg_command =\
+		[
+			'ffmpeg',
+			'-user_agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+			'-reconnect', '1',
+			'-reconnect_streamed', '1',
+			'-reconnect_delay_max', '5'
+		]
+
+		if start_time > 0:
+			ffmpeg_command.extend(['-ss', str(start_time)])
+
+		ffmpeg_command.extend([
+			'-i', stream_url,
+			'-f', 'rawvideo',
+			'-pix_fmt', 'bgr24',
+			'-'
+		])
+
+		try:
+			return subprocess.Popen(ffmpeg_command, stdout = subprocess.PIPE, stderr = subprocess.DEVNULL, bufsize = 10**8)
+		except Exception as e:
+			logger.error(f'Failed to start ffmpeg: {e}', __name__)
+			return None
+
+	def read_stream() -> None:
+		nonlocal current_process
+		frame_count = int(seek_position[0] * target_fps)
+
+		current_process = start_ffmpeg(seek_position[0])
+		if not current_process:
+			return
+
+		logger.info(f'FFmpeg stream started at position {seek_position[0]}s', __name__)
+
+		last_frame_time = time.time()
+		local_process = current_process
+
+		while not stop_flag[0]:
+			with lock:
+				if local_process != current_process:
+					logger.info('Process changed due to seek, switching to new process', __name__)
+					local_process = current_process
+					frame_count = int(seek_position[0] * target_fps)
+					if not local_process:
+						break
+					continue
+
+			if local_process.poll() is not None:
+				logger.info('Stream process terminated', __name__)
+				break
+
+			raw_frame = local_process.stdout.read(frame_size)
+			if not raw_frame or len(raw_frame) != frame_size:
+				with lock:
+					if local_process != current_process:
+						logger.info('Incomplete read due to seek, switching to new process', __name__)
+						local_process = current_process
+						frame_count = int(seek_position[0] * target_fps)
+						continue
+				logger.info('Stream ended or incomplete frame', __name__)
+				break
+
+			frame = numpy.frombuffer(raw_frame, dtype = numpy.uint8).reshape((height, width, 3))
+
+			output_resolution = state_manager.get_item('output_resolution')
+			if output_resolution and output_resolution != 'original':
+				if output_resolution in RESOLUTION_MAP:
+					target_width, target_height = RESOLUTION_MAP[output_resolution]
+					current_height, current_width = frame.shape[:2]
+					if current_width > target_width or current_height > target_height:
+						scale = min(target_width / current_width, target_height / current_height)
+						new_width = int(current_width * scale)
+						new_height = int(current_height * scale)
+						frame = cv2.resize(frame, (new_width, new_height), interpolation = cv2.INTER_AREA)
+
+			current_time = time.time()
+			elapsed = current_time - last_frame_time
+
+			if elapsed < frame_interval:
+				time.sleep(frame_interval - elapsed)
+				current_time = time.time()
+
+			processed_frame = process_stream_frame(frame)
+			if processed_frame is not None:
+				video_frame = VideoFrame.from_ndarray(processed_frame, format = 'bgr24')
+				video_frame.pts = frame_count
+				video_frame.time_base = fractions.Fraction(1, target_fps)
+
+				if frame_queue.full():
+					try:
+						frame_queue.get_nowait()
+					except asyncio.QueueEmpty:
+						pass
+
+				try:
+					frame_queue.put_nowait(video_frame)
+					if output_track and not output_track.ready_sent and frame_queue.qsize() >= int(frame_queue.maxsize * 0.5):
+						output_track.ready_sent = True
+						logger.info(f'Buffer ready ({frame_queue.qsize()}/{frame_queue.maxsize} frames)', __name__)
+						if output_track.data_channel and output_track.data_channel.readyState == 'open':
+							output_track.data_channel.send('ready')
+				except asyncio.QueueFull:
+					pass
+
+				last_frame_time = current_time
+				frame_count += 1
+
+		if current_process:
+			current_process.terminate()
+			current_process.wait()
+		logger.info(f'Stream reading completed, {frame_count} frames processed', __name__)
+
+	def handle_seek(new_position : float) -> None:
+		nonlocal current_process
+		with lock:
+			seek_position[0] = new_position
+			if current_process:
+				logger.info(f'Seeking to {new_position}s, restarting ffmpeg', __name__)
+				current_process.terminate()
+				current_process = start_ffmpeg(new_position)
+
+	if output_track:
+		output_track.seek_handler = handle_seek
+
+	stream_task = asyncio.get_event_loop().run_in_executor(None, read_stream)
+
+	try:
+		await stream_task
+	except asyncio.CancelledError:
+		logger.info('Video stream task cancelled', __name__)
+		raise
+	finally:
+		stop_flag[0] = True
+		if current_process:
+			current_process.terminate()
+		logger.info('Video stream cleanup completed', __name__)
+
+
+async def process_audio_from_url(stream_url : str, audio_queue : Any, video_output_track : Any = None) -> None:
+	logger.info(f'Opening audio stream from URL', __name__)
+
+	import threading
+
+	current_process = None
+	seek_position = [0.0]
+	stop_flag = [False]
+	lock = threading.Lock()
+
+	sample_rate = 48000
+	channels = 2
+	frame_samples = 960
+	bytes_per_sample = 2
+	frame_size = frame_samples * channels * bytes_per_sample
+
+	def start_ffmpeg_audio(start_time : float) -> Any:
+		ffmpeg_command =\
+		[
+			'ffmpeg',
+			'-user_agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+			'-reconnect', '1',
+			'-reconnect_streamed', '1',
+			'-reconnect_delay_max', '5'
+		]
+
+		if start_time > 0:
+			ffmpeg_command.extend(['-ss', str(start_time)])
+
+		ffmpeg_command.extend([
+			'-i', stream_url,
+			'-vn',
+			'-f', 's16le',
+			'-acodec', 'pcm_s16le',
+			'-ar', str(sample_rate),
+			'-ac', str(channels),
+			'-'
+		])
+
+		try:
+			return subprocess.Popen(ffmpeg_command, stdout = subprocess.PIPE, stderr = subprocess.DEVNULL, bufsize = 10**8)
+		except Exception as e:
+			logger.error(f'Failed to start ffmpeg audio: {e}', __name__)
+			return None
+
+	def read_audio_stream() -> None:
+		nonlocal current_process
+		import time
+
+		current_process = start_ffmpeg_audio(seek_position[0])
+		if not current_process:
+			return
+
+		logger.info(f'FFmpeg audio stream started at position {seek_position[0]}s', __name__)
+
+		local_process = current_process
+		frame_count = 0
+
+		frame_duration = frame_samples / sample_rate
+		start_time = time.time()
+		expected_time = start_time
+
+		logger.info(f'Starting audio read loop, expecting {frame_size} bytes per frame', __name__)
+
+		while not stop_flag[0]:
+			with lock:
+				if local_process != current_process:
+					logger.info('Audio process changed due to seek, switching to new process', __name__)
+					local_process = current_process
+					frame_count = 0
+					start_time = time.time()
+					expected_time = start_time
+					if not local_process:
+						break
+					continue
+
+			if local_process.poll() is not None:
+				logger.info('Audio stream process terminated', __name__)
+				break
+
+			raw_audio = local_process.stdout.read(frame_size)
+
+			if frame_count == 0:
+				logger.info('Successfully read first audio frame', __name__)
+			if not raw_audio or len(raw_audio) != frame_size:
+				with lock:
+					if local_process != current_process:
+						logger.info('Incomplete audio read due to seek, switching to new process', __name__)
+						local_process = current_process
+						continue
+				logger.info('Audio stream ended or incomplete frame', __name__)
+				break
+
+			audio_array = numpy.frombuffer(raw_audio, dtype = numpy.int16)
+
+			audio_frame = AudioFrame(format = 's16', layout = 'stereo', samples = frame_samples)
+			audio_frame.sample_rate = sample_rate
+			audio_frame.pts = frame_count * frame_samples
+			audio_frame.time_base = fractions.Fraction(1, sample_rate)
+
+			for plane in audio_frame.planes:
+				plane.update(audio_array.tobytes())
+
+			expected_time += frame_duration
+			current_time = time.time()
+			sleep_time = expected_time - current_time
+
+			if sleep_time > 0:
+				time.sleep(sleep_time)
+
+			if audio_queue.full():
+				try:
+					audio_queue.get_nowait()
+				except asyncio.QueueEmpty:
+					pass
+
+			try:
+				audio_queue.put_nowait(audio_frame)
+				frame_count += 1
+				if frame_count % 50 == 0:
+					logger.info(f'Audio frames queued: {frame_count}, queue depth: {audio_queue.qsize()}', __name__)
+			except asyncio.QueueFull:
+				pass
+
+		if current_process:
+			current_process.terminate()
+		logger.info('Audio stream reading completed', __name__)
+
+	def handle_audio_seek(new_position : float) -> None:
+		nonlocal current_process
+		with lock:
+			seek_position[0] = new_position
+			if current_process:
+				logger.info(f'Seeking audio to {new_position}s, restarting ffmpeg', __name__)
+				current_process.terminate()
+				current_process = start_ffmpeg_audio(new_position)
+
+	if video_output_track:
+		video_output_track.audio_seek_handler = handle_audio_seek
+
+	audio_task = asyncio.get_event_loop().run_in_executor(None, read_audio_stream)
+
+	try:
+		await audio_task
+	except asyncio.CancelledError:
+		logger.info('Audio stream task cancelled', __name__)
+		raise
+	finally:
+		stop_flag[0] = True
+		if current_process:
+			current_process.terminate()
+		logger.info('Audio stream cleanup completed', __name__)
 
 
 async def webrtc_stream_offer(request : Request) -> JSONResponse:
@@ -639,6 +719,10 @@ async def webrtc_stream_offer(request : Request) -> JSONResponse:
 	if not stream_url:
 		return JSONResponse({'error': 'No stream URL initialized'}, status_code = 400)
 
+	is_remote_stream = state_manager.get_item('is_remote_stream')
+	if not is_remote_stream:
+		return JSONResponse({'error': 'Use /webrtc/offer endpoint for local files, not /stream/webrtc/offer'}, status_code = 400)
+
 	bitrate_bps, adaptive_bitrate = setup_bitrate_config(bitrate, encoder, 'WebRTC stream')
 
 	pc = RTCPeerConnection()
@@ -647,31 +731,48 @@ async def webrtc_stream_offer(request : Request) -> JSONResponse:
 	buffer_size = state_manager.get_item('stream_buffer_size') or 30
 	processed_track, sender = create_video_stream_track(pc, bitrate_bps, adaptive_bitrate, 'WebRTC stream')
 
+	audio_track = AudioStreamTrack()
+	audio_track.audio_queue = asyncio.Queue(maxsize = buffer_size)
+	audio_track.recv = partial(recv_from_queue, audio_track.audio_queue)
+	pc.addTrack(audio_track)
+
 	asyncio.create_task(monitor_and_set_bitrate(sender, bitrate_bps, adaptive_bitrate, processed_track, buffer_size))
+
+	stream_tasks = []
+
+	@pc.on('connectionstatechange')
+	async def on_connectionstatechange() -> None:
+		logger.info(f'WebRTC stream connection state: {pc.connectionState}', __name__)
+		if pc.connectionState == 'failed' or pc.connectionState == 'closed':
+			logger.info('WebRTC stream connection closed, stopping ffmpeg processes', __name__)
+			pcs.discard(pc)
+			for task in stream_tasks:
+				task.cancel()
 
 	@pc.on('datachannel')
 	def on_datachannel(channel : Any) -> None:
 		logger.info(f'Data channel received: {channel.label}', __name__)
 		processed_track.data_channel = channel
 
+		@channel.on('message')
+		def on_message(message : Any) -> None:
+			if isinstance(message, str) and message.startswith('seek:'):
+				try:
+					seek_time = float(message.split(':', 1)[1])
+					logger.info(f'Received seek command: {seek_time}s', __name__)
+					if hasattr(processed_track, 'seek_handler') and processed_track.seek_handler:
+						processed_track.seek_handler(seek_time)
+					if hasattr(processed_track, 'audio_seek_handler') and processed_track.audio_seek_handler:
+						processed_track.audio_seek_handler(seek_time)
+				except Exception as e:
+					logger.error(f'Error handling seek command: {e}', __name__)
+
 	await pc.setRemoteDescription(offer)
 
-	logger.info(f'Starting remote stream from URL: {stream_url}', __name__)
-	asyncio.create_task(process_remote_stream(stream_url, processed_track.frame_queue, processed_track))
-
-	audio_url = state_manager.get_item('target_audio_path')
-	logger.info(f'Audio URL from state manager: {audio_url}', __name__)
-
-	if audio_url:
-		logger.info('Adding separate audio track to WebRTC', __name__)
-		audio_track = AudioStreamTrack()
-		audio_track.audio_queue = asyncio.Queue(maxsize = 50)
-		audio_track.recv = partial(recv_from_queue, audio_track.audio_queue)
-		pc.addTrack(audio_track)
-		logger.info('Starting audio extraction from separate URL', __name__)
-		asyncio.create_task(process_remote_audio_stream(audio_url, audio_track.audio_queue))
-	else:
-		logger.info('No separate audio URL - audio should be embedded in video stream', __name__)
+	logger.info(f'Starting stream processing from URL', __name__)
+	video_task = asyncio.create_task(process_stream_from_url(stream_url, processed_track.frame_queue, processed_track))
+	audio_task = asyncio.create_task(process_audio_from_url(stream_url, audio_track.audio_queue, processed_track))
+	stream_tasks.extend([video_task, audio_task])
 
 	answer = await pc.createAnswer()
 	await pc.setLocalDescription(answer)
