@@ -53,7 +53,7 @@ def get_python_info() -> PythonInfo:
 
 def get_cpu_info() -> CpuInfo:
 	cpu_freq = psutil.cpu_freq()
-	cpu_percent = psutil.cpu_percent(interval = 1)
+	cpu_percent = psutil.cpu_percent(interval = 0)
 
 	cpu_info : CpuInfo =\
 	{
