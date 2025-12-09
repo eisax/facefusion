@@ -575,9 +575,9 @@ async def process_audio_from_url(stream_url : str, audio_queue : Any, video_outp
 	stop_flag = [False]
 	lock = threading.Lock()
 
-	sample_rate = 48000
+	sample_rate = 24000
 	channels = 2
-	frame_samples = 960
+	frame_samples = 480
 	bytes_per_sample = 2
 	frame_size = frame_samples * channels * bytes_per_sample
 
