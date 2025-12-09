@@ -50,6 +50,7 @@ async def upload_target(request : Request) -> JSONResponse:
 		target_path = temp_file.name
 
 	state_manager.set_item('target_path', target_path)
+	state_manager.set_item('is_remote_stream', False)
 
 	response_data = {'message': 'Target uploaded', 'path': target_path}
 
