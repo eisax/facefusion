@@ -233,6 +233,91 @@ ExecutionDevice = TypedDict('ExecutionDevice',
 	'utilization' : ExecutionDeviceUtilization
 })
 
+OperatingSystemInfo = TypedDict('OperatingSystemInfo',
+{
+	'name' : str,
+	'architecture' : str,
+	'platform' : str,
+	'boot_time' : str,
+	'uptime_seconds' : int
+})
+PythonInfo = TypedDict('PythonInfo',
+{
+	'version' : str,
+	'implementation' : str
+})
+CpuFrequency = TypedDict('CpuFrequency',
+{
+	'current' : float,
+	'min' : float,
+	'max' : float
+})
+CpuInfo = TypedDict('CpuInfo',
+{
+	'model' : Optional[str],
+	'physical_cores' : Optional[int],
+	'logical_cores' : Optional[int],
+	'usage_percent' : float,
+	'usage_per_core' : List[float],
+	'frequency' : Optional[CpuFrequency]
+}, total = False)
+RamInfo = TypedDict('RamInfo',
+{
+	'total' : int,
+	'available' : int,
+	'used' : int,
+	'free' : int,
+	'percent' : float,
+	'swap_total' : int,
+	'swap_used' : int,
+	'swap_free' : int,
+	'swap_percent' : float
+})
+DiskInfo = TypedDict('DiskInfo',
+{
+	'filesystem' : str,
+	'total' : int,
+	'used' : int,
+	'free' : int,
+	'percent' : float
+})
+TemperatureSensor = TypedDict('TemperatureSensor',
+{
+	'current' : float,
+	'high' : Optional[float],
+	'critical' : Optional[float]
+})
+TemperatureInfo : TypeAlias = Dict[str, TemperatureSensor]
+NetworkInfo = TypedDict('NetworkInfo',
+{
+	'bytes_sent' : int,
+	'bytes_recv' : int,
+	'packets_sent' : int,
+	'packets_recv' : int,
+	'errin' : int,
+	'errout' : int,
+	'dropin' : int,
+	'dropout' : int,
+	'interfaces' : Dict[str, Any]
+})
+LoadAverage = TypedDict('LoadAverage',
+{
+	'load1' : float,
+	'load5' : float,
+	'load15' : float
+})
+SystemInfo = TypedDict('SystemInfo',
+{
+	'operating_system' : OperatingSystemInfo,
+	'python' : PythonInfo,
+	'cpu' : CpuInfo,
+	'ram' : RamInfo,
+	'disk' : Optional[DiskInfo],
+	'temperatures' : Optional[TemperatureInfo],
+	'network' : NetworkInfo,
+	'load_average' : Optional[LoadAverage]
+})
+
 DownloadProvider = Literal['github', 'huggingface']
 DownloadProviderValue = TypedDict('DownloadProviderValue',
 {
