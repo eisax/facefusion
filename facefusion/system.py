@@ -53,16 +53,14 @@ def get_python_info() -> PythonInfo:
 
 def get_cpu_info() -> CpuInfo:
 	cpu_freq = psutil.cpu_freq()
-	cpu_percent = psutil.cpu_percent(interval = 0.1)
-	cpu_percent_per_core = psutil.cpu_percent(interval = 0.1, percpu = True)
+	cpu_percent = psutil.cpu_percent(interval = 1)
 
 	cpu_info : CpuInfo =\
 	{
 		'model': get_cpu_model(),
 		'physical_cores': psutil.cpu_count(logical = False),
 		'logical_cores': psutil.cpu_count(logical = True),
-		'usage_percent': cpu_percent,
-		'usage_per_core': cpu_percent_per_core
+		'usage_percent': cpu_percent
 	}
 
 	if cpu_freq:

@@ -258,7 +258,6 @@ CpuInfo = TypedDict('CpuInfo',
 	'physical_cores' : Optional[int],
 	'logical_cores' : Optional[int],
 	'usage_percent' : float,
-	'usage_per_core' : List[float],
 	'frequency' : Optional[CpuFrequency]
 }, total = False)
 RamInfo = TypedDict('RamInfo',
