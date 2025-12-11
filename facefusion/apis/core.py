@@ -3,6 +3,7 @@ from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.routing import Route, WebSocketRoute
 
+from facefusion.apis.assets import delete_asset_by_id, get_asset_by_id, list_all_assets, upload_asset
 from facefusion.apis.choices import get_choices
 from facefusion.apis.metrics import websocket_metrics
 from facefusion.apis.ping import websocket_ping
@@ -11,7 +12,6 @@ from facefusion.apis.session import create_session, create_session_guard, destro
 from facefusion.apis.state import get_state, set_state
 from facefusion.apis.stream import download_target, stream_target
 from facefusion.apis.timeline import get_timeline
-from facefusion.apis.upload import upload_source, upload_target
 
 
 def create_api() -> Starlette:
@@ -25,8 +25,10 @@ def create_api() -> Starlette:
 		Route('/choices', get_choices, methods = [ 'GET' ], middleware = [ session_guard ]),
 		Route('/state', get_state, methods = [ 'GET' ], middleware = [ session_guard ]),
 		Route('/state', set_state, methods = [ 'PUT' ], middleware = [ session_guard ]),
-		Route('/upload/source', upload_source, methods = [ 'POST' ], middleware = [ session_guard ]),
-		Route('/upload/target', upload_target, methods = [ 'POST' ], middleware = [ session_guard ]),
+		Route('/assets', upload_asset, methods = [ 'POST' ], middleware = [ session_guard ]),
+		Route('/assets', list_all_assets, methods = [ 'GET' ], middleware = [ session_guard ]),
+		Route('/assets/{asset_id}', get_asset_by_id, methods = [ 'GET' ], middleware = [ session_guard ]),
+		Route('/assets/{asset_id}', delete_asset_by_id, methods = [ 'DELETE' ], middleware = [ session_guard ]),
 		Route('/stream/target', stream_target, methods = [ 'POST' ], middleware = [ session_guard ]),
 		Route('/download/target', download_target, methods = [ 'POST' ], middleware = [ session_guard ]),
 		Route('/timeline/{count:int}', get_timeline, methods = [ 'GET' ], middleware = [ session_guard ]),
