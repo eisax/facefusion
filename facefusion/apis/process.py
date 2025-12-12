@@ -36,8 +36,6 @@ def init_default_state() -> None:
 		state_manager.set_item('execution_providers', config.get_str_list('execution', 'execution_providers', 'cuda'))
 	if state_manager.get_item('execution_thread_count') is None:
 		state_manager.set_item('execution_thread_count', config.get_int_value('execution', 'execution_thread_count', '32'))
-	if state_manager.get_item('execution_queue_count') is None:
-		state_manager.set_item('execution_queue_count', config.get_int_value('execution', 'execution_queue_count', '1'))
 	if state_manager.get_item('face_detector_model') is None:
 		state_manager.set_item('face_detector_model', config.get_str_value('face_detector', 'face_detector_model', 'yolo_face'))
 	if state_manager.get_item('face_detector_size') is None:
@@ -110,8 +108,7 @@ def setup_bitrate_config(bitrate : int, encoder : str, mode_prefix : str = 'WebR
 	return bitrate_bps, adaptive_bitrate
 
 
-def create_video_stream_track(pc : RTCPeerConnection, bitrate_bps : int, adaptive_bitrate : bool, mode_prefix : str = 'WebRTC') -> tuple[VideoStreamTrack, Any]:
-	buffer_size = state_manager.get_item('stream_buffer_size') or 30
+def create_video_stream_track(pc : RTCPeerConnection, bitrate_bps : int, adaptive_bitrate : bool, buffer_size : int = 30, mode_prefix : str = 'WebRTC') -> tuple[VideoStreamTrack, Any]:
 	logger.info(f'Creating {mode_prefix} output queue with buffer size: {buffer_size}', __name__)
 
 	processed_track = VideoStreamTrack()
@@ -192,6 +189,8 @@ async def websocket_process(websocket : WebSocket) -> None:
 	await websocket.accept(subprotocol = subprotocol)
 	init_default_state()
 
+	output_resolution = websocket.query_params.get('output_resolution', 'original')
+
 	while True:
 		message = await websocket.receive()
 
@@ -210,7 +209,6 @@ async def websocket_process(websocket : WebSocket) -> None:
 
 				logger.debug(f'Decoded target frame shape: {target_vision_frame.shape}', __name__)
 
-				output_resolution = state_manager.get_item('output_resolution')
 				if output_resolution and output_resolution != 'original':
 					resolution_map =\
 					{
@@ -237,7 +235,7 @@ async def websocket_process(websocket : WebSocket) -> None:
 					await websocket.send_bytes(result_bytes.tobytes())
 
 
-async def process_incoming_video_track(track : Any, frame_queue : Any, output_track : Any = None) -> None:
+async def process_incoming_video_track(track : Any, frame_queue : Any, output_track : Any = None, output_resolution : str = 'original') -> None:
 	from aiortc.mediastreams import MediaStreamError
 
 	logger.debug(f'Track received: {track.kind}', __name__)
@@ -271,7 +269,6 @@ async def process_incoming_video_track(track : Any, frame_queue : Any, output_tr
 			img = frame.to_ndarray(format='bgr24')
 			logger.debug(f'Received frame shape: {img.shape}', __name__)
 
-			output_resolution = state_manager.get_item('output_resolution')
 			if output_resolution and output_resolution != 'original':
 				if output_resolution in RESOLUTION_MAP:
 					target_width, target_height = RESOLUTION_MAP[output_resolution]
@@ -352,14 +349,15 @@ async def webrtc_offer(request : Request) -> JSONResponse:
 	offer = RTCSessionDescription(sdp=params['sdp'], type=params['type'])
 	bitrate = int(params.get('bitrate', 0))
 	encoder = params.get('encoder', 'VP8')
+	buffer_size = int(params.get('stream_buffer_size', 30))
+	output_resolution = params.get('output_resolution', 'original')
 
 	bitrate_bps, adaptive_bitrate = setup_bitrate_config(bitrate, encoder, 'WebRTC')
 
 	pc = RTCPeerConnection()
 	pcs.add(pc)
 
-	buffer_size = state_manager.get_item('stream_buffer_size') or 30
-	processed_track, sender = create_video_stream_track(pc, bitrate_bps, adaptive_bitrate, 'WebRTC')
+	processed_track, sender = create_video_stream_track(pc, bitrate_bps, adaptive_bitrate, buffer_size, 'WebRTC')
 
 	asyncio.create_task(monitor_and_set_bitrate(sender, bitrate_bps, adaptive_bitrate, processed_track, buffer_size))
 
@@ -386,7 +384,7 @@ async def webrtc_offer(request : Request) -> JSONResponse:
 			track = transceiver.receiver.track
 			if track.kind == 'video':
 				logger.info('Found video track, starting processing', __name__)
-				video_task = asyncio.create_task(process_incoming_video_track(track, processed_track.frame_queue, processed_track))
+				video_task = asyncio.create_task(process_incoming_video_track(track, processed_track.frame_queue, processed_track, output_resolution))
 				processing_tasks.append(video_task)
 			if track.kind == 'audio':
 				logger.info('Found audio track, forwarding as-is', __name__)
@@ -398,14 +396,8 @@ async def webrtc_offer(request : Request) -> JSONResponse:
 	return JSONResponse({'sdp': pc.localDescription.sdp, 'type': pc.localDescription.type})
 
 
-async def process_stream_from_url(stream_url : str, frame_queue : Any, output_track : Any = None) -> None:
+async def process_stream_from_url(stream_url : str, frame_queue : Any, output_track : Any = None, width : int = 1280, height : int = 720, target_fps : int = 30, duration : float = 0, output_resolution : str = 'original') -> None:
 	logger.info(f'Opening stream from URL: {stream_url[:100]}', __name__)
-
-	width = int(state_manager.get_item('target_width') or 1280)
-	height = int(state_manager.get_item('target_height') or 720)
-	target_fps = int(state_manager.get_item('target_fps') or 30)
-	duration = state_manager.get_item('target_duration') or 0
-
 	logger.info(f'Using metadata - Resolution: {width}x{height}, FPS: {target_fps}, Duration: {duration}s', __name__)
 
 	frame_size = width * height * 3
@@ -485,7 +477,6 @@ async def process_stream_from_url(stream_url : str, frame_queue : Any, output_tr
 
 			frame = numpy.frombuffer(raw_frame, dtype = numpy.uint8).reshape((height, width, 3))
 
-			output_resolution = state_manager.get_item('output_resolution')
 			if output_resolution and output_resolution != 'original':
 				if output_resolution in RESOLUTION_MAP:
 					target_width, target_height = RESOLUTION_MAP[output_resolution]
@@ -726,13 +717,25 @@ async def webrtc_stream_offer(request : Request) -> JSONResponse:
 	offer = RTCSessionDescription(sdp = params['sdp'], type = params['type'])
 	bitrate = int(params.get('bitrate', 0))
 	encoder = params.get('encoder', 'VP8')
+	is_remote_stream = params.get('is_remote_stream', False)
+	stream_url = params.get('stream_url')
+	target_width = int(params.get('target_width', 1280))
+	target_height = int(params.get('target_height', 720))
+	target_fps = int(params.get('target_fps', 30))
+	target_duration = float(params.get('target_duration', 0))
+	target_audio_path = params.get('target_audio_path')
+	buffer_size = int(params.get('stream_buffer_size', 30))
+	output_resolution = params.get('output_resolution', 'original')
 
-	stream_url = state_manager.get_item('target_path')
+	logger.info(f'[WebRTC Stream] stream_url: {stream_url[:50] if stream_url else None}', __name__)
+	logger.info(f'[WebRTC Stream] is_remote_stream: {is_remote_stream}', __name__)
+
 	if not stream_url:
-		return JSONResponse({'error': 'No stream URL initialized'}, status_code = 400)
+		logger.error('[WebRTC Stream] No stream URL provided', __name__)
+		return JSONResponse({'error': 'No stream URL provided in request'}, status_code = 400)
 
-	is_remote_stream = state_manager.get_item('is_remote_stream')
 	if not is_remote_stream:
+		logger.error('[WebRTC Stream] is_remote_stream=False, use /webrtc/offer for local files', __name__)
 		return JSONResponse({'error': 'Use /webrtc/offer endpoint for local files, not /stream/webrtc/offer'}, status_code = 400)
 
 	bitrate_bps, adaptive_bitrate = setup_bitrate_config(bitrate, encoder, 'WebRTC stream')
@@ -740,8 +743,7 @@ async def webrtc_stream_offer(request : Request) -> JSONResponse:
 	pc = RTCPeerConnection()
 	pcs.add(pc)
 
-	buffer_size = state_manager.get_item('stream_buffer_size') or 30
-	processed_track, sender = create_video_stream_track(pc, bitrate_bps, adaptive_bitrate, 'WebRTC stream')
+	processed_track, sender = create_video_stream_track(pc, bitrate_bps, adaptive_bitrate, buffer_size, 'WebRTC stream')
 
 	audio_track = AudioStreamTrack()
 	audio_track.audio_queue = asyncio.Queue(maxsize = buffer_size)
@@ -781,10 +783,10 @@ async def webrtc_stream_offer(request : Request) -> JSONResponse:
 
 	await pc.setRemoteDescription(offer)
 
-	audio_url = state_manager.get_item('target_audio_path') or stream_url
+	audio_url = target_audio_path or stream_url
 	logger.info(f'Starting stream processing from URL (video: {stream_url[:50]}..., audio: {audio_url[:50]}...)', __name__)
 
-	video_task = asyncio.create_task(process_stream_from_url(stream_url, processed_track.frame_queue, processed_track))
+	video_task = asyncio.create_task(process_stream_from_url(stream_url, processed_track.frame_queue, processed_track, target_width, target_height, target_fps, target_duration, output_resolution))
 	audio_task = asyncio.create_task(process_audio_from_url(audio_url, audio_track.audio_queue, processed_track))
 	stream_tasks.extend([video_task, audio_task])
 

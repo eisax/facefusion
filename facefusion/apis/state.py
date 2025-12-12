@@ -2,7 +2,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.status import HTTP_200_OK, HTTP_400_BAD_REQUEST, HTTP_404_NOT_FOUND
 
-from facefusion import args_store, asset_store, state_manager
+from facefusion import args_store, asset_store, logger, state_manager
 
 
 async def get_state(request : Request) -> JSONResponse:
@@ -58,26 +58,19 @@ async def set_state(request : Request) -> JSONResponse:
 				return JSONResponse({'message': f'Target asset not found: {asset_id}'}, status_code = HTTP_404_NOT_FOUND)
 
 			state_manager.set_item('target_path', asset['path'])
-			state_manager.set_item('is_remote_stream', False)
-
-			if asset.get('metadata'):
-				metadata = asset['metadata']
-				if metadata.get('frame_total'):
-					state_manager.set_item('target_total_frames', metadata['frame_total'])
-				if metadata.get('fps'):
-					state_manager.set_item('target_fps', metadata['fps'])
-				if metadata.get('resolution'):
-					state_manager.set_item('target_width', metadata['resolution'][0])
-					state_manager.set_item('target_height', metadata['resolution'][1])
 
 			__api_args__ = args_store.filter_api_args(state_manager.get_state()) #type:ignore[arg-type]
 			return JSONResponse(state_manager.collect_state(__api_args__), status_code = HTTP_200_OK)
 
 	api_args = args_store.get_api_args()
+	logger.info(f'[State] Normal update - body keys: {list(body.keys())}', __name__)
 
 	for key, value in body.items():
 		if key in api_args:
 			state_manager.set_item(key, value)
+			logger.debug(f'[State] Set {key} = {value}', __name__)
+		else:
+			logger.warn(f'[State] Skipped {key} (not in api_args)', __name__)
 
 	__api_args__ = args_store.filter_api_args(state_manager.get_state()) #type:ignore[arg-type]
 	return JSONResponse(state_manager.collect_state(__api_args__), status_code = HTTP_200_OK)
