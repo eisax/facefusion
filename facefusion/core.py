@@ -13,7 +13,7 @@ from facefusion.args_helper import apply_args
 from facefusion.download import conditional_download_hashes, conditional_download_sources
 from facefusion.exit_helper import hard_exit, signal_exit
 from facefusion.filesystem import get_file_extension, get_file_name, resolve_file_paths, resolve_file_pattern
-from facefusion.filesystem import has_audio, has_image, has_video
+from facefusion.filesystem import get_file_extension, has_audio, has_image, has_video
 from facefusion.jobs import job_helper, job_manager, job_runner
 from facefusion.jobs.job_list import compose_job_list
 from facefusion.processors.core import get_processors_modules
@@ -350,7 +350,9 @@ def conditional_process() -> ErrorCode:
 
 def detect_workflow() -> WorkFlow:
 	if has_video([ state_manager.get_item('target_path') ]):
-		return 'image-to-video'
+		if get_file_extension(state_manager.get_item('output_path')):
+			return 'image-to-video'
+		return 'image-to-video-as-sequence'
 
 	if has_audio(state_manager.get_item('source_paths')) and has_image([ state_manager.get_item('target_path') ]):
 		return 'audio-to-image'
