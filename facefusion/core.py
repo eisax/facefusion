@@ -20,7 +20,7 @@ from facefusion.processors.core import get_processors_modules
 from facefusion.program import create_program
 from facefusion.program_helper import validate_args
 from facefusion.types import Args, ErrorCode, WorkFlow
-from facefusion.workflows import audio_to_image, image_to_image, image_to_video
+from facefusion.workflows import audio_to_image, image_to_image, image_to_video, image_to_video_as_sequence
 
 
 def cli() -> None:
@@ -342,6 +342,8 @@ def conditional_process() -> ErrorCode:
 		return image_to_image.process(start_time)
 	if state_manager.get_item('workflow') == 'image-to-video':
 		return image_to_video.process(start_time)
+	if state_manager.get_item('workflow') == 'image-to-video-as-sequence':
+		return image_to_video_as_sequence.process(start_time)
 
 	return 0
 

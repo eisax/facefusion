@@ -115,6 +115,13 @@ def copy_file(file_path : str, move_path : str) -> bool:
 	return False
 
 
+def copy_file_to_directory(file_path : str, directory_path : str) -> bool:
+	if is_file(file_path) and create_directory(directory_path):
+		move_path = os.path.join(directory_path, os.path.basename(file_path))
+		return copy_file(file_path, move_path)
+	return False
+
+
 def move_file(file_path : str, move_path : str) -> bool:
 	if is_file(file_path):
 		shutil.move(file_path, move_path)
