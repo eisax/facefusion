@@ -5,7 +5,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse
 from starlette.status import HTTP_200_OK, HTTP_201_CREATED, HTTP_400_BAD_REQUEST, HTTP_404_NOT_FOUND
 
-from facefusion import asset_store, filesystem, logger, state_manager
+from facefusion import asset_store, filesystem, logger
 from facefusion.vision import count_video_frame_total, detect_video_fps, detect_video_resolution
 
 
@@ -27,7 +27,6 @@ async def upload_asset(request : Request) -> JSONResponse:
 			return JSONResponse({'message': 'No file provided'}, status_code = HTTP_400_BAD_REQUEST)
 
 		asset_ids = []
-		source_paths = []
 
 		for file in files:
 			filename = file.filename if hasattr(file, 'filename') else 'source.jpg'
@@ -50,9 +49,7 @@ async def upload_asset(request : Request) -> JSONResponse:
 
 			asset_id = asset_store.register('source', file_path, filename)
 			asset_ids.append(asset_id)
-			source_paths.append(file_path)
 
-		state_manager.set_item('source_paths', source_paths)
 		logger.debug(f'Uploaded {len(asset_ids)} source(s)', __name__)
 
 		return JSONResponse(
@@ -109,8 +106,6 @@ async def upload_asset(request : Request) -> JSONResponse:
 
 		asset_id = asset_store.register('target', file_path, filename, metadata)
 
-		state_manager.set_item('target_path', file_path)
-		state_manager.set_item('is_remote_stream', False)
 		logger.debug(f'Target uploaded with asset_id: {asset_id}', __name__)
 
 		return JSONResponse(

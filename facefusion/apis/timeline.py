@@ -8,10 +8,11 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.status import HTTP_200_OK, HTTP_400_BAD_REQUEST
 
-from facefusion import logger, state_manager
+from facefusion import logger
 from facefusion.filesystem import is_video
 from facefusion.video_manager import get_video_capture
 from facefusion.vision import fit_contain_frame
+from facefusion.asset_store import get_asset
 
 
 def extract_frame_at_timestamp(stream_url : str, timestamp : float, width : int, height : int) -> Optional[numpy.ndarray]:
@@ -43,10 +44,10 @@ def extract_frame_at_timestamp(stream_url : str, timestamp : float, width : int,
 
 async def get_timeline(request: Request) -> JSONResponse:
     """
-    Return N preview frames (as base64 JPEGs) from the current target video,
+    Return N preview frames (as base64 JPEGs) from the target video,
     resized to specified resolution for timeline preview.
 
-    Route: /timeline/{count:int}?width=160&height=120
+    Route: /timeline/{count:int}?target_path=...&is_remote_stream=true&duration=120&fps=30&target_width=1920&target_height=1080&width=160&height=120
     """
 
     # Extract and validate requested count
@@ -58,7 +59,7 @@ async def get_timeline(request: Request) -> JSONResponse:
     if count <= 0:
         return JSONResponse({'message': 'Count must be a positive integer'}, status_code=HTTP_400_BAD_REQUEST)
 
-    # Extract and validate resolution parameters
+    # Extract and validate preview resolution parameters
     try:
         preview_width = int(request.query_params.get('width', 160))
         preview_height = int(request.query_params.get('height', 120))
@@ -68,15 +69,66 @@ async def get_timeline(request: Request) -> JSONResponse:
     if preview_width <= 0 or preview_height <= 0 or preview_width > 1920 or preview_height > 1080:
         return JSONResponse({'message': 'Width and height must be between 1 and 1920x1080'}, status_code=HTTP_400_BAD_REQUEST)
 
-    target_path = state_manager.get_item('target_path')
-    if not target_path:
-        return JSONResponse({'message': 'No target set. Upload or stream a target first.'}, status_code=HTTP_400_BAD_REQUEST)
+    # Extract target_path or asset_id (one is required)
+    target_path = request.query_params.get('target_path')
+    asset_id = request.query_params.get('asset_id')
 
-    is_remote_stream = bool(state_manager.get_item('is_remote_stream'))
-    duration = state_manager.get_item('target_duration')
-    fps = state_manager.get_item('target_fps')
-    width = int(state_manager.get_item('target_width') or 1280)
-    height = int(state_manager.get_item('target_height') or 720)
+    # Extract is_remote_stream flag
+    is_remote_stream_param = request.query_params.get('is_remote_stream', 'false').lower()
+    is_remote_stream = is_remote_stream_param in ['true', '1', 'yes']
+
+    # Resolve asset_id to path if provided (for local files)
+    if asset_id and not target_path:
+        from facefusion.session_context import get_session_id
+
+        asset = get_asset(asset_id)
+        if not asset:
+            return JSONResponse({'message': f'Asset not found: {asset_id}'}, status_code=HTTP_400_BAD_REQUEST)
+
+        # Verify asset belongs to current session (security)
+        if asset.get('session_id') != get_session_id():
+            return JSONResponse({'message': 'Asset not found'}, status_code=HTTP_400_BAD_REQUEST)
+
+        target_path = asset.get('path')
+        if not target_path:
+            return JSONResponse({'message': 'Asset has no path'}, status_code=HTTP_400_BAD_REQUEST)
+
+        is_remote_stream = False  # Assets are always local files
+        logger.debug(f'Resolved asset_id {asset_id} to path for timeline preview', __name__)
+
+    # Now check if we have a target_path
+    if not target_path:
+        return JSONResponse({'message': 'Missing required parameter: either target_path or asset_id'}, status_code=HTTP_400_BAD_REQUEST)
+
+    # Extract video metadata (optional for local files, required for remote streams)
+    duration = None
+    fps = None
+    width = 1280
+    height = 720
+
+    if request.query_params.get('duration'):
+        try:
+            duration = float(request.query_params.get('duration'))
+        except (TypeError, ValueError):
+            return JSONResponse({'message': 'Invalid duration parameter'}, status_code=HTTP_400_BAD_REQUEST)
+
+    if request.query_params.get('fps'):
+        try:
+            fps = float(request.query_params.get('fps'))
+        except (TypeError, ValueError):
+            return JSONResponse({'message': 'Invalid fps parameter'}, status_code=HTTP_400_BAD_REQUEST)
+
+    if request.query_params.get('target_width'):
+        try:
+            width = int(request.query_params.get('target_width'))
+        except (TypeError, ValueError):
+            return JSONResponse({'message': 'Invalid target_width parameter'}, status_code=HTTP_400_BAD_REQUEST)
+
+    if request.query_params.get('target_height'):
+        try:
+            height = int(request.query_params.get('target_height'))
+        except (TypeError, ValueError):
+            return JSONResponse({'message': 'Invalid target_height parameter'}, status_code=HTTP_400_BAD_REQUEST)
 
     previews: List[str] = []
 

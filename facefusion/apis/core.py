@@ -10,7 +10,7 @@ from facefusion.apis.ping import websocket_ping
 from facefusion.apis.process import webrtc_offer, webrtc_stream_offer, websocket_process
 from facefusion.apis.session import create_session, create_session_guard, destroy_session, get_session, refresh_session
 from facefusion.apis.state import get_state, set_state
-from facefusion.apis.stream import download_target, stream_target
+from facefusion.apis.remote import remote
 from facefusion.apis.timeline import get_timeline
 
 
@@ -29,8 +29,7 @@ def create_api() -> Starlette:
 		Route('/assets/{asset_id}', get_asset_by_id, methods = [ 'GET' ], middleware = [ session_guard ]),
 		Route('/assets/{asset_id}', delete_asset_by_id, methods = [ 'DELETE' ], middleware = [ session_guard ]),
 		Route('/choices', get_choices, methods=['GET'], middleware=[session_guard]),
-		Route('/stream/target', stream_target, methods = [ 'POST' ], middleware = [ session_guard ]),
-		Route('/download/target', download_target, methods = [ 'POST' ], middleware = [ session_guard ]),
+		Route('/remote', remote, methods = [ 'POST' ], middleware = [ session_guard ]),
 		Route('/timeline/{count:int}', get_timeline, methods = [ 'GET' ], middleware = [ session_guard ]),
 		Route('/webrtc/offer', webrtc_offer, methods = [ 'POST' ], middleware = [ session_guard ]),
 		Route('/stream/webrtc/offer', webrtc_stream_offer, methods = [ 'POST' ], middleware = [ session_guard ]),
