@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from facefusion import state_manager
+from facefusion import filesystem, state_manager
 from facefusion.session_context import get_session_id
 
 AssetRegistry : type = Dict[str, Dict[str, Any]]
@@ -31,12 +31,23 @@ def register(asset_type : str, file_path : str, filename : str = None, metadata 
 		filename = os.path.basename(file_path)
 
 	file_size = os.path.getsize(file_path)
+	file_format = filesystem.get_file_format(file_path)
+	media_type = None
+
+	if filesystem.is_image(file_path):
+		media_type = 'image'
+	if filesystem.is_video(file_path):
+		media_type = 'video'
+	if filesystem.is_audio(file_path):
+		media_type = 'audio'
 
 	asset_data =\
 	{
 		'id': asset_id,
 		'session_id': session_id,
 		'type': asset_type,
+		'media_type': media_type,
+		'format': file_format,
 		'path': file_path,
 		'filename': filename,
 		'size': file_size,

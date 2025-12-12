@@ -5,7 +5,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse
 from starlette.status import HTTP_200_OK, HTTP_201_CREATED, HTTP_400_BAD_REQUEST, HTTP_404_NOT_FOUND
 
-from facefusion import asset_store, logger, state_manager
+from facefusion import asset_store, filesystem, logger, state_manager
 from facefusion.vision import count_video_frame_total, detect_video_fps, detect_video_resolution
 
 
@@ -31,11 +31,22 @@ async def upload_asset(request : Request) -> JSONResponse:
 
 		for file in files:
 			filename = file.filename if hasattr(file, 'filename') else 'source.jpg'
+			file_extension = os.path.splitext(filename)[1] if filename else '.jpg'
 
-			with tempfile.NamedTemporaryFile(suffix='.jpg', delete=False) as temp_file:
+			with tempfile.NamedTemporaryFile(suffix=file_extension, delete=False) as temp_file:
 				content = await file.read()
 				temp_file.write(content)
 				file_path = temp_file.name
+
+			if not (filesystem.is_image(file_path) or filesystem.is_video(file_path) or filesystem.is_audio(file_path)):
+				if os.path.exists(file_path):
+					os.remove(file_path)
+				return JSONResponse(
+					{
+						'message': 'Unsupported file format. Allowed formats - Images: bmp, jpeg, png, tiff, webp. Videos: avi, m4v, mkv, mov, mp4, mpeg, mxf, webm, wmv.'
+					},
+					status_code = HTTP_400_BAD_REQUEST
+				)
 
 			asset_id = asset_store.register('source', file_path, filename)
 			asset_ids.append(asset_id)
@@ -65,16 +76,26 @@ async def upload_asset(request : Request) -> JSONResponse:
 			return JSONResponse({'message': 'Invalid file object'}, status_code = HTTP_400_BAD_REQUEST)
 
 		filename = file.filename
-		suffix = '.mp4' if filename and filename.endswith('.mp4') else '.jpg'
+		file_extension = os.path.splitext(filename)[1] if filename else '.jpg'
 
-		with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as temp_file:
+		with tempfile.NamedTemporaryFile(suffix=file_extension, delete=False) as temp_file:
 			content = await file.read()
 			temp_file.write(content)
 			file_path = temp_file.name
 
+		if not (filesystem.is_image(file_path) or filesystem.is_video(file_path) or filesystem.is_audio(file_path)):
+			if os.path.exists(file_path):
+				os.remove(file_path)
+			return JSONResponse(
+				{
+					'message': 'Unsupported file format. Allowed formats - Images: bmp, jpeg, png, tiff, webp. Videos: avi, m4v, mkv, mov, mp4, mpeg, mxf, webm, wmv.'
+				},
+				status_code = HTTP_400_BAD_REQUEST
+			)
+
 		metadata = None
 
-		if suffix == '.mp4':
+		if filesystem.is_video(file_path):
 			frame_total = count_video_frame_total(file_path)
 			fps = detect_video_fps(file_path)
 			resolution = detect_video_resolution(file_path)
@@ -103,8 +124,16 @@ async def upload_asset(request : Request) -> JSONResponse:
 
 async def list_all_assets(request : Request) -> JSONResponse:
 	asset_type = request.query_params.get('type')
+	media_type = request.query_params.get('media_type')
+	format = request.query_params.get('format')
 
 	assets = asset_store.list_assets(asset_type)
+
+	if media_type:
+		assets = [a for a in assets if a.get('media_type') == media_type]
+
+	if format:
+		assets = [a for a in assets if a.get('format') == format]
 
 	safe_assets = []
 	for asset in assets:
